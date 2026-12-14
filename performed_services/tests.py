@@ -1,4 +1,5 @@
-from datetime import datetime
+from datetime import datetime, timedelta
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
@@ -10,7 +11,7 @@ from django.utils import timezone
 
 from clients.models import Client
 from professionals.models import Professional
-from reservations.models import Reservation
+from reservations.models import Reservation, StatusChoices
 from services.models import Service
 
 from .forms import ITEMS_REQUIRED, PerformedServiceForm, build_item_formset
@@ -274,28 +275,10 @@ class PerformedServiceFormTests(TestCase):
             price_gs=10000,
             is_active=False,
         )
-        self.reservation = make_reservation(self.client_record)
-
-    def test_create_switch_starts_on_and_edit_follows_the_record(self):
-        create = PerformedServiceForm()
-        self.assertTrue(create["has_reservation"].value())
-
-        without = PerformedService.objects.create(
-            client=self.client_record,
-            professional=self.professional,
-            performed_at=aware(2026, 3, 20, 11, 0),
+        self.reservation = make_reservation(
+            self.client_record,
+            status=StatusChoices.CONFIRMED,
         )
-        edit = PerformedServiceForm(instance=without)
-        self.assertFalse(edit["has_reservation"].value())
-
-        with_reservation = PerformedService.objects.create(
-            client=self.client_record,
-            reservation=self.reservation,
-            professional=self.professional,
-            performed_at=aware(2026, 3, 15, 16, 0),
-        )
-        edit_linked = PerformedServiceForm(instance=with_reservation)
-        self.assertTrue(edit_linked["has_reservation"].value())
 
     def test_new_rows_hide_inactive_services_and_keep_historical_prices(self):
         formset = build_item_formset(instance=PerformedService())
@@ -328,8 +311,8 @@ class PerformedServiceFormTests(TestCase):
         attention = PerformedService()
         form = PerformedServiceForm(
             {
-                "has_reservation": "on",
                 "reservation": str(self.reservation.pk),
+                "client": str(self.client_record.pk),
                 "professional": str(self.professional.pk),
                 "performed_at": "2026-03-15T16:00",
                 "additional_charge_gs": "0",
@@ -371,11 +354,16 @@ class PerformedServiceViewTests(TestCase):
         self.pedicure = make_service(code="PED-001", name="Pedicura", price_gs=90000)
         self.reservation = make_reservation(self.client_record)
 
+    def _confirm(self, reservation=None):
+        reservation = reservation or self.reservation
+        reservation.status = StatusChoices.CONFIRMED
+        reservation.save(update_fields=["status", "updated_at"])
+        return reservation
+
     def _payload(self, **overrides):
         data = {
-            "has_reservation": "on",
             "reservation": str(self.reservation.pk),
-            "client": str(self.other_client.pk),
+            "client": str(self.client_record.pk),
             "professional": str(self.professional.pk),
             "performed_at": "2026-03-15T16:30",
             "notes": "Ventana",
@@ -388,15 +376,27 @@ class PerformedServiceViewTests(TestCase):
         data.update(overrides)
         return data
 
-    def test_create_with_reservation_derives_the_client(self):
+    def test_create_with_reservation_saves_her_client_and_marks_it_attended(self):
+        self._confirm()
         response = self.client.post(reverse("atenciones:nueva"), self._payload())
         attention = PerformedService.objects.get()
+        self.reservation.refresh_from_db()
 
         self.assertRedirects(response, reverse("atenciones:detalle", kwargs={"pk": attention.pk}))
         self.assertEqual(attention.client, self.client_record)
         self.assertEqual(attention.reservation, self.reservation)
+        self.assertEqual(attention.professional, self.professional)
+        self.assertEqual(attention.notes, "Ventana")
+        self.assertEqual(attention.additional_charge_gs, 15000)
+        self.assertEqual(attention.additional_charge_description, "Diseño personalizado")
+        self.assertEqual(attention.items.get(service=self.manicure).unit_price_gs, 70000)
         self.assertEqual(attention.total_price_gs, 175000)
         self.assertEqual(attention.items.count(), 2)
+        self.assertEqual(self.reservation.status, StatusChoices.ATTENDED)
+        self.assertEqual(
+            timezone.localtime(self.reservation.attended_at),
+            aware(2026, 3, 15, 16, 30),
+        )
         detail = self.client.get(reverse("atenciones:detalle", kwargs={"pk": attention.pk}))
         self.assertContains(detail, "Reserva #")
         self.assertContains(detail, "Gs. 175.000")
@@ -406,7 +406,6 @@ class PerformedServiceViewTests(TestCase):
         response = self.client.post(
             reverse("atenciones:nueva"),
             self._payload(
-                has_reservation="",
                 reservation="",
                 client=str(self.other_client.pk),
                 additional_charge_gs="0",
@@ -422,15 +421,26 @@ class PerformedServiceViewTests(TestCase):
         detail = self.client.get(reverse("atenciones:detalle", kwargs={"pk": attention.pk}))
         self.assertContains(detail, "Sin reserva")
 
-    def test_create_page_starts_with_the_switch_on_and_can_add_a_client(self):
-        response = self.client.get(reverse("atenciones:nueva"))
+    def test_create_page_starts_from_the_client_and_the_current_moment(self):
+        frozen = aware(2026, 6, 1, 9, 5)
+        with patch("performed_services.forms.timezone.now", return_value=frozen):
+            response = self.client.get(reverse("atenciones:nueva"))
+        html = response.content.decode()
 
-        self.assertTrue(response.context["has_reservation"])
-        self.assertContains(response, 'id="client-mode" hidden')
-        self.assertNotContains(response, 'id="reservation-mode" hidden')
-        self.assertContains(response, "+ Nueva clienta")
-        self.assertContains(response, 'id="new-client-modal"')
-        self.assertContains(response, reverse("reservas:clienta_nueva"))
+        self.assertContains(response, "Elegí la clienta, la profesional y los servicios.")
+        self.assertNotContains(response, "¿Tiene reserva?")
+        self.assertNotContains(response, "+ Nueva clienta")
+        self.assertNotContains(response, "+ Crear nueva clienta")
+        self.assertNotContains(response, "Buscar reserva")
+        self.assertNotContains(response, 'id="id_reservation_search"')
+        self.assertContains(response, "2026-06-01T09:05")
+        self.assertNotContains(response, 'name="reservation"')
+        self.assertContains(response, '<select name="professional"')
+        self.assertLess(html.index('id="id_client_search"'), html.index('id="id_performed_at"'))
+        self.assertLess(html.index('id="id_performed_at"'), html.index('id="attention-reservation-slot"'))
+        self.assertLess(html.index('id="attention-reservation-slot"'), html.index('name="professional"'))
+        self.assertLess(html.index('name="professional"'), html.index('id="id_notes"'))
+        self.assertLess(html.index('id="id_notes"'), html.index("Servicios realizados"))
 
     def test_edit_page_reflects_a_walk_in_and_keeps_the_historical_price(self):
         attention = PerformedService.objects.create(
@@ -449,20 +459,26 @@ class PerformedServiceViewTests(TestCase):
 
         response = self.client.get(reverse("atenciones:editar", kwargs={"pk": attention.pk}))
 
-        self.assertFalse(response.context["has_reservation"])
-        self.assertContains(response, 'id="reservation-mode" hidden')
+        self.assertContains(response, "Los cambios quedan en la atención y en sus servicios.")
+        self.assertNotContains(response, "¿Tiene reserva?")
+        self.assertNotContains(response, "+ Nueva clienta")
+        self.assertNotContains(response, "Buscar reserva")
+        self.assertContains(response, "2026-03-20T11:00")
+        self.assertNotContains(response, 'name="reservation"')
         self.assertContains(response, 'value="70000"')
         self.assertNotContains(response, "120000")
 
     def test_a_reservation_cannot_be_saved_twice(self):
+        self._confirm()
         self.client.post(reverse("atenciones:nueva"), self._payload())
         response = self.client.post(reverse("atenciones:nueva"), self._payload())
 
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Elegí una reserva válida.")
+        self.assertContains(response, "Esa reserva ya tiene una atención.")
         self.assertEqual(PerformedService.objects.count(), 1)
 
     def test_invalid_items_do_not_leave_an_attention(self):
+        self._confirm()
         response = self.client.post(
             reverse("atenciones:nueva"),
             self._payload(**item_data(0, self.manicure, 70000, quantity=0)),
@@ -494,7 +510,6 @@ class PerformedServiceViewTests(TestCase):
         response = self.client.post(
             reverse("atenciones:editar", kwargs={"pk": attention.pk}),
             {
-                "has_reservation": "",
                 "reservation": "",
                 "client": str(self.client_record.pk),
                 "professional": str(self.professional.pk),
@@ -594,50 +609,342 @@ class PerformedServiceViewTests(TestCase):
         self.assertContains(response, 'value="70000"')
         self.assertNotContains(response, "<!DOCTYPE html>")
 
-    def test_search_skips_reservations_already_used(self):
-        other = make_reservation(self.other_client, scheduled_at=aware(2026, 3, 16, 9, 0))
-        PerformedService.objects.create(
-            client=self.client_record,
-            reservation=self.reservation,
-            professional=self.professional,
-            performed_at=aware(2026, 3, 15, 16, 0),
-        )
-        response = self.client.get(
-            reverse("atenciones:reservas_buscar"),
-            {"q": "Gomez"},
-        )
-        self.assertNotContains(response, f"RES-{self.reservation.pk:04d}")
-        self.other_client.identification_number = "7788990"
-        self.other_client.save()
-        by_name = self.client.get(
-            reverse("atenciones:reservas_buscar"),
-            {"reserva_q": "Diaz"},
-        )
-        code = f"RES-{other.pk:04d}"
-        self.assertContains(by_name, code)
-        self.assertContains(by_name, "Diaz, Beatriz")
-        self.assertNotContains(by_name, "1234567")
-        by_document = self.client.get(
-            reverse("atenciones:reservas_buscar"),
-            {"reserva_q": "7788990"},
-        )
-        self.assertContains(by_document, code)
-        self.assertContains(by_document, "7788990")
-        self.assertNotContains(by_document, f"RES-{self.reservation.pk:04d}")
+    def test_client_search_lists_each_client_once_and_can_create_another(self):
+        self.client_record.email = "ana@example.com"
+        self.client_record.save()
+        make_reservation(self.client_record, scheduled_at=aware(2026, 3, 16, 9, 0))
+        make_client(first_name="Carla", last_name="Lopez")
 
-    def test_select_shows_the_code_and_client_inside_the_field(self):
-        response = self.client.get(
-            reverse("atenciones:reserva_seleccionar", kwargs={"pk": self.reservation.pk}),
+        for query in ("Ana", "Gomez", "Ana Gomez", "981555", "1234567", "ana@example.com"):
+            response = self.client.get(
+                reverse("atenciones:clientas_buscar"),
+                {"client_q": query},
+            )
+            self.assertContains(response, "Gomez, Ana", count=1)
+            self.assertContains(response, "1234567")
+            self.assertContains(response, "+595981555")
+            self.assertNotContains(response, "Lopez, Carla")
+            self.assertNotContains(response, f"RES-{self.reservation.pk:04d}")
+            self.assertNotContains(response, "<!DOCTYPE html>")
+            html = response.content.decode()
+            self.assertLess(html.index("Gomez, Ana"), html.index("+ Crear nueva clienta"))
+
+        empty = self.client.get(reverse("atenciones:clientas_buscar"), {"client_q": ""})
+        self.assertNotContains(empty, "+ Crear nueva clienta")
+        self.assertNotContains(empty, "Gomez, Ana")
+
+        no_match = self.client.get(
+            reverse("atenciones:clientas_buscar"),
+            {"client_q": "no-existe"},
+        )
+        self.assertContains(no_match, "+ Crear nueva clienta")
+        self.assertNotContains(no_match, "Gomez, Ana")
+
+    def test_new_client_form_opens_empty_and_selects_her_only_after_save(self):
+        opened = self.client.get(reverse("atenciones:clienta_nueva"))
+        self.assertContains(opened, 'name="first_name"')
+        self.assertContains(opened, "Cancelar")
+        self.assertContains(opened, 'data-bs-dismiss="modal"')
+        self.assertNotContains(opened, 'value="Gomez"')
+        self.assertContains(opened, reverse("atenciones:clienta_nueva"))
+
+        failed = self.client.post(
+            reverse("atenciones:clienta_nueva"),
+            {"first_name": "   ", "last_name": "Lopez", "email": "no-es-correo"},
             HTTP_HX_REQUEST="true",
         )
-        summary = f'RES-{self.reservation.pk:04d} · Gomez, Ana'
+        self.assertEqual(failed.status_code, 200)
+        self.assertNotIn("HX-Trigger-After-Settle", failed.headers)
+        self.assertNotContains(failed, "hx-swap-oob")
+        self.assertContains(failed, 'id="id_first_name-error"')
+        self.assertContains(failed, 'id="id_email-error"')
+        self.assertNotContains(failed, 'id="attention-form"')
+        self.assertNotContains(failed, "Servicios realizados")
+        self.assertFalse(Client.objects.filter(last_name="Lopez").exists())
 
-        self.assertContains(response, 'id="attention-reservation-picker"')
-        self.assertContains(response, f'value="{summary}"')
-        self.assertContains(response, "Quitar reserva")
-        self.assertNotContains(response, "1234567")
-        self.assertNotContains(response, "15/3/2026")
-        self.assertContains(response, f'value="{self.reservation.pk}"')
+        created = self.client.post(
+            reverse("atenciones:clienta_nueva"),
+            {"first_name": "Carla", "last_name": "Lopez"},
+            HTTP_HX_REQUEST="true",
+        )
+        client = Client.objects.get(first_name="Carla", last_name="Lopez")
+        self.assertEqual(created.headers["HX-Trigger-After-Settle"], "closeNewClientModal")
+        self.assertEqual(created.headers["HX-Reswap"], "none")
+        self.assertContains(created, 'id="attention-client-picker"')
+        self.assertContains(created, 'value="Lopez, Carla"')
+        self.assertContains(created, f'value="{client.pk}"')
+        self.assertContains(created, 'id="attention-reservation-slot"')
+        self.assertNotContains(created, 'name="reservation"')
+        self.assertNotContains(created, 'name="notes"')
+        self.assertNotContains(created, "+ Nueva clienta")
+        self.assertFalse(Reservation.objects.filter(client=client).exists())
+
+    def test_one_eligible_reservation_comes_selected(self):
+        only = make_reservation(
+            self.other_client,
+            scheduled_at=aware(2026, 3, 15, 9, 30),
+            status=StatusChoices.CONFIRMED,
+        )
+        response = self.client.get(
+            reverse("atenciones:clienta_seleccionar", kwargs={"pk": self.other_client.pk}),
+            {"performed_at": "2026-03-15T16:30"},
+        )
+        code = f"09:30 · RES-{only.pk:04d}"
+
+        self.assertContains(response, f'value="{only.pk}" selected')
+        self.assertContains(response, code)
+        self.assertNotContains(response, 'value=""')
+        self.assertNotContains(response, "Buscar reserva")
+        self.assertNotContains(response, "Sin reserva")
+        self.assertNotContains(response, 'name="notes"')
+        self.assertNotContains(response, "<!DOCTYPE html>")
+
+    def test_several_eligible_reservations_start_unselected_and_ordered(self):
+        early = make_reservation(
+            self.other_client,
+            scheduled_at=aware(2026, 3, 15, 9, 0),
+            status=StatusChoices.CONFIRMED,
+        )
+        late = make_reservation(
+            self.other_client,
+            scheduled_at=aware(2026, 3, 15, 18, 0),
+            status=StatusChoices.CONFIRMED,
+        )
+        response = self.client.get(
+            reverse("atenciones:clienta_seleccionar", kwargs={"pk": self.other_client.pk}),
+            {"performed_at": "2026-03-15T16:30"},
+        )
+        html = response.content.decode()
+
+        self.assertContains(response, 'value="" selected')
+        self.assertContains(response, "Elegí una reserva")
+        self.assertContains(response, f"09:00 · RES-{early.pk:04d}")
+        self.assertContains(response, f"18:00 · RES-{late.pk:04d}")
+        self.assertLess(html.index("09:00 · RES-"), html.index("18:00 · RES-"))
+        self.assertNotContains(response, "Sin reserva")
+        self.assertNotContains(response, 'id="id_reservation_search"')
+
+    def test_a_day_without_eligible_reservations_hides_the_field(self):
+        self._confirm()
+        response = self.client.get(
+            reverse("atenciones:clienta_seleccionar", kwargs={"pk": self.client_record.pk}),
+            {"performed_at": "2026-03-16T11:00"},
+        )
+
+        self.assertContains(response, "Gomez, Ana")
+        self.assertNotContains(response, 'name="reservation"')
+        self.assertNotContains(response, f"RES-{self.reservation.pk:04d}")
+
+    def test_changing_the_day_drops_the_reservation_and_the_hour_keeps_it(self):
+        early = self._confirm(
+            make_reservation(
+                self.client_record,
+                scheduled_at=aware(2026, 3, 15, 9, 0),
+                status=StatusChoices.CONFIRMED,
+            )
+        )
+        self._confirm()
+        next_day = self._confirm(
+            make_reservation(
+                self.client_record,
+                scheduled_at=aware(2026, 3, 16, 11, 0),
+                status=StatusChoices.CONFIRMED,
+            )
+        )
+        kept = self.client.get(
+            reverse("atenciones:reservas_opciones"),
+            {
+                "client": str(self.client_record.pk),
+                "performed_at": "2026-03-15T18:45",
+                "reservation": str(early.pk),
+                "conservar": "1",
+            },
+        )
+        self.assertContains(kept, f'value="{early.pk}" selected')
+
+        moved = self.client.get(
+            reverse("atenciones:reservas_opciones"),
+            {
+                "client": str(self.client_record.pk),
+                "performed_at": "2026-03-16T18:45",
+                "reservation": str(early.pk),
+            },
+        )
+        self.assertContains(moved, f'value="{next_day.pk}" selected')
+        self.assertNotContains(moved, f"RES-{early.pk:04d}")
+
+    def test_changing_the_client_queries_her_reservations_only(self):
+        self._confirm()
+        morning = make_reservation(
+            self.other_client,
+            scheduled_at=aware(2026, 3, 15, 9, 0),
+            status=StatusChoices.CONFIRMED,
+        )
+        afternoon = make_reservation(
+            self.other_client,
+            scheduled_at=aware(2026, 3, 15, 18, 0),
+            status=StatusChoices.CONFIRMED,
+        )
+        response = self.client.get(
+            reverse("atenciones:clienta_seleccionar", kwargs={"pk": self.other_client.pk}),
+            {"performed_at": "2026-03-15T16:30"},
+        )
+
+        self.assertContains(response, "Diaz, Beatriz")
+        self.assertContains(response, f'value="{self.other_client.pk}"')
+        self.assertContains(response, f"09:00 · RES-{morning.pk:04d}")
+        self.assertContains(response, f"18:00 · RES-{afternoon.pk:04d}")
+        self.assertNotContains(response, f"RES-{self.reservation.pk:04d}")
+        self.assertNotContains(response, 'name="notes"')
+        self.assertNotContains(response, 'name="professional"')
+        self.assertNotContains(response, 'name="items-0-service"')
+
+    def test_edit_keeps_this_attention_reservation_even_when_attended(self):
+        self._confirm()
+        self.client.post(reverse("atenciones:nueva"), self._payload())
+        attention = PerformedService.objects.get()
+        other = make_reservation(
+            self.client_record,
+            scheduled_at=aware(2026, 3, 15, 9, 0),
+            status=StatusChoices.CONFIRMED,
+        )
+        self.reservation.refresh_from_db()
+        self.assertEqual(self.reservation.status, StatusChoices.ATTENDED)
+
+        page = self.client.get(reverse("atenciones:editar", kwargs={"pk": attention.pk}))
+        self.assertContains(page, f'value="{self.reservation.pk}" selected')
+        self.assertContains(page, f"RES-{other.pk:04d}")
+
+        updated = self.client.post(
+            reverse("atenciones:editar", kwargs={"pk": attention.pk}),
+            self._payload(
+                notes="Cambio",
+                **management(2, initial=2),
+                **item_data(0, self.manicure, 70000, item_id=attention.items.get(service=self.manicure).pk),
+                **item_data(1, self.pedicure, 90000, item_id=attention.items.get(service=self.pedicure).pk),
+            ),
+        )
+        attention.refresh_from_db()
+        self.reservation.refresh_from_db()
+        self.assertRedirects(updated, reverse("atenciones:detalle", kwargs={"pk": attention.pk}))
+        self.assertEqual(attention.notes, "Cambio")
+        self.assertEqual(attention.reservation, self.reservation)
+        self.assertEqual(self.reservation.status, StatusChoices.ATTENDED)
+
+    def test_a_future_date_is_rejected(self):
+        tomorrow = timezone.localdate() + timedelta(days=1)
+        response = self.client.post(
+            reverse("atenciones:nueva"),
+            self._payload(
+                reservation="",
+                client=str(self.other_client.pk),
+                performed_at=f"{tomorrow.isoformat()}T10:00",
+            ),
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "La fecha no puede ser posterior a hoy.")
+        self.assertFalse(PerformedService.objects.exists())
+
+    def test_the_server_rejects_an_invalid_save(self):
+        self._confirm()
+        invalid_client = self.client.post(
+            reverse("atenciones:nueva"),
+            self._payload(client="999999", reservation=""),
+        )
+        self.assertEqual(invalid_client.status_code, 200)
+        self.assertContains(invalid_client, "Elegí una clienta válida.")
+        self.assertFalse(PerformedService.objects.exists())
+
+        other_client = self.client.post(
+            reverse("atenciones:nueva"),
+            self._payload(client=str(self.other_client.pk)),
+        )
+        self.assertContains(other_client, "Esa reserva es de otra clienta.")
+        self.assertFalse(PerformedService.objects.exists())
+
+        other_day = self.client.post(
+            reverse("atenciones:nueva"),
+            self._payload(performed_at="2026-03-16T16:30"),
+        )
+        self.assertContains(other_day, "Esa reserva es de otro día.")
+        self.assertFalse(PerformedService.objects.exists())
+
+        self.reservation.status = StatusChoices.PENDING
+        self.reservation.save(update_fields=["status", "updated_at"])
+        pending = self.client.post(reverse("atenciones:nueva"), self._payload())
+        self.assertContains(pending, "Esa reserva no está confirmada.")
+        self.assertFalse(PerformedService.objects.exists())
+
+        self._confirm()
+        missing = self.client.post(
+            reverse("atenciones:nueva"),
+            self._payload(reservation=""),
+        )
+        self.assertContains(missing, "Indicá la reserva.")
+        self.assertFalse(PerformedService.objects.exists())
+
+    def test_one_active_professional_is_assigned_without_asking(self):
+        self.other_professional.is_active = False
+        self.other_professional.save()
+        page = self.client.get(reverse("atenciones:nueva"))
+        self.assertContains(page, 'type="hidden" name="professional"')
+        self.assertContains(page, f'value="{self.professional.pk}"')
+        self.assertNotContains(page, '<select name="professional"')
+
+        data = self._payload(reservation="", client=str(self.other_client.pk))
+        data.pop("professional")
+        response = self.client.post(reverse("atenciones:nueva"), data)
+        attention = PerformedService.objects.get()
+        self.assertRedirects(response, reverse("atenciones:detalle", kwargs={"pk": attention.pk}))
+        self.assertEqual(attention.professional, self.professional)
+
+    def test_no_active_professional_shows_the_field_and_rejects_the_save(self):
+        self.professional.is_active = False
+        self.professional.save()
+        self.other_professional.is_active = False
+        self.other_professional.save()
+        page = self.client.get(reverse("atenciones:nueva"))
+        self.assertContains(page, '<select name="professional"')
+
+        response = self.client.post(
+            reverse("atenciones:nueva"),
+            self._payload(reservation="", client=str(self.other_client.pk)),
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(PerformedService.objects.exists())
+
+    def test_edit_hides_the_professional_only_when_she_is_the_only_active_one(self):
+        self.other_professional.is_active = False
+        self.other_professional.save()
+        attention = PerformedService.objects.create(
+            client=self.client_record,
+            professional=self.professional,
+            performed_at=aware(2026, 3, 20, 11, 0),
+        )
+        hidden = self.client.get(reverse("atenciones:editar", kwargs={"pk": attention.pk}))
+        self.assertContains(hidden, 'type="hidden" name="professional"')
+        self.assertNotContains(hidden, '<select name="professional"')
+
+        self.professional.is_active = False
+        self.professional.save()
+        self.other_professional.is_active = True
+        self.other_professional.save()
+        shown = self.client.get(reverse("atenciones:editar", kwargs={"pk": attention.pk}))
+        self.assertContains(shown, '<select name="professional"')
+        self.assertContains(shown, "Benitez, Lucia")
+        self.assertContains(shown, "Ortiz, Marta")
+
+    def test_the_list_filter_still_includes_inactive_professionals(self):
+        inactive = make_professional(
+            first_name="Nora",
+            last_name="Silva",
+            identification_number="2020202",
+            email="nora@example.com",
+            is_active=False,
+        )
+        response = self.client.get(reverse("atenciones:lista"))
+        self.assertContains(response, str(inactive))
 
     def test_create_form_searches_for_a_service(self):
         response = self.client.get(reverse("atenciones:nueva"))

@@ -21,23 +21,21 @@
           {% endif %}
           <form method="post" action="" id="attention-form" novalidate>
             {% csrf_token %}
-            <h2 class="h3">Reserva o clienta</h2>
-            <div class="mb-3">
-              <label class="form-check form-switch" for="{{ form.has_reservation.id_for_label }}">
-                {{ form.has_reservation }}
-                <span class="form-check-label">¿Tiene reserva?</span>
-              </label>
+            {% if attention %}
+              <input type="hidden" name="atencion" value="{{ attention.pk }}">
+            {% endif %}
+            {% include "performed_services/partials/client_picker.html" %}
+            {% include "components/form_field.html" with field=form.performed_at %}
+            <div id="attention-reservation-slot">
+              {% include "performed_services/partials/reservation_field.html" %}
             </div>
-            <div id="reservation-mode"{% if not has_reservation %} hidden{% endif %}>
-              {% include "performed_services/partials/reservation_picker.html" %}
-            </div>
-            <div id="client-mode"{% if has_reservation %} hidden{% endif %}>
-              {% include "reservations/partials/client_picker.html" %}
-            </div>
+            {% if show_professional %}
+              {% include "components/form_field.html" with field=form.professional %}
+            {% else %}
+              {{ form.professional }}
+            {% endif %}
 
             <h2 class="h3 mt-4">Información de la atención</h2>
-            {% include "components/form_field.html" with field=form.professional %}
-            {% include "components/form_field.html" with field=form.performed_at %}
             {% include "components/form_field.html" with field=form.notes %}
 
             <h2 class="h3 mt-4">Servicios realizados</h2>
@@ -147,37 +145,38 @@
         }
       }
 
-      function clearReservation() {
-        if (window.resetPicker) {
-          window.resetPicker("id_reservation_search", "id_reservation", "reservation-search-results");
+      var performedAt = document.getElementById("id_performed_at");
+      if (performedAt) {
+        performedAt.dataset.day = (performedAt.value || "").slice(0, 10);
+      }
+      document.body.addEventListener("htmx:configRequest", function (event) {
+        var path = (event.detail && event.detail.path) || "";
+        if (path.indexOf("reservas/opciones") === -1) {
+          return;
         }
-      }
-
-      function clearClient() {
-        if (window.resetPicker) {
-          window.resetPicker("id_client_search", "id_client", "client-search-results");
+        var input = document.getElementById("id_performed_at");
+        if (!input) {
+          return;
         }
-      }
+        var day = (input.value || "").slice(0, 10);
+        var sameDay = !!input.dataset.day && day === input.dataset.day;
+        if (sameDay) {
+          event.detail.parameters.conservar = "1";
+        } else {
+          delete event.detail.parameters.conservar;
+        }
+        input.dataset.day = day;
+      });
 
-      var switchInput = document.getElementById("id_has_reservation");
-      if (switchInput) {
-        switchInput.addEventListener("change", function () {
-          var enabled = switchInput.checked;
-          var reservationMode = document.getElementById("reservation-mode");
-          var clientMode = document.getElementById("client-mode");
-          if (reservationMode) {
-            reservationMode.hidden = !enabled;
+      form.addEventListener("click", function (event) {
+        var clearClient = event.target.closest("[data-picker-clear][data-picker-hidden='id_client']");
+        if (clearClient) {
+          var slot = document.getElementById("attention-reservation-slot");
+          if (slot) {
+            slot.replaceChildren();
           }
-          if (clientMode) {
-            clientMode.hidden = enabled;
-          }
-          if (enabled) {
-            clearClient();
-          } else {
-            clearReservation();
-          }
-        });
-      }
+        }
+      });
 
       form.addEventListener("click", function (event) {
         var clearButton = event.target.closest("[data-picker-clear]");

@@ -1,0 +1,28 @@
+{% if eligible_reservations or reservation_errors %}
+  <div class="mb-3">
+    {% if eligible_reservations %}
+      <label class="form-label" for="id_reservation">
+        Reserva
+        <span class="text-danger" aria-hidden="true">*</span>
+        <span class="visually-hidden"> (obligatorio)</span>
+      </label>
+      <select name="reservation" id="id_reservation" class="form-select" required>
+        {% if eligible_reservations|length > 1 %}
+          <option value=""{% if not selected_reservation %} selected{% endif %}>Elegí una reserva</option>
+        {% endif %}
+        {% for reservation in eligible_reservations %}
+          <option value="{{ reservation.pk }}"{% if selected_reservation and selected_reservation.pk == reservation.pk %} selected{% endif %}>
+            {{ reservation.scheduled_at|date:"H:i" }} · RES-{{ reservation.pk|stringformat:"04d" }}
+          </option>
+        {% endfor %}
+      </select>
+    {% endif %}
+    {% if reservation_errors %}
+      <div class="invalid-feedback d-block" id="id_reservation-error">
+        {% for error in reservation_errors %}
+          <div>{{ error }}</div>
+        {% endfor %}
+      </div>
+    {% endif %}
+  </div>
+{% endif %}

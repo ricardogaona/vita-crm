@@ -11,13 +11,15 @@ from django.urls import reverse
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 from django.views.decorators.vary import vary_on_headers
 
+from clients.forms import ClientForm
 from clients.models import Client
 from professionals.models import Professional
-from reservations.models import Reservation
+from reservations.models import StatusChoices
 from services.models import Service
 
 from .forms import PerformedServiceForm, PerformedServiceItemForm, build_item_formset
 from .models import PerformedService
+from .scheduling import attention_day, eligible_reservations, parse_performed_at
 
 PAGE_SIZE = 25
 SEARCH_LIMIT = 20
@@ -48,10 +50,6 @@ def _flag(value):
     return value in (True, "on", "true", "True", "1")
 
 
-def _has_reservation(form):
-    return _flag(form["has_reservation"].value())
-
-
 def _selected_client(form):
     value = form["client"].value()
     if not value:
@@ -60,26 +58,21 @@ def _selected_client(form):
     return client, value
 
 
-def _selected_reservation(form):
-    value = form["reservation"].value()
-    if not value:
-        return None, ""
-    reservation = Reservation.objects.select_related("client").filter(pk=value).first()
-    return reservation, value
-
-
-def _include_pk(raw):
+def _attention_from_request(raw):
     text = (raw or "").strip()
-    if text.isdigit():
-        return int(text)
+    if not text.isdigit():
+        return None
+    return PerformedService.objects.filter(pk=int(text)).first()
+
+
+def _reservation_choice(eligible, selected_id=None, keep=False):
+    if keep and selected_id and str(selected_id).isdigit():
+        kept = eligible.filter(pk=int(selected_id)).first()
+        if kept is not None:
+            return kept
+    if eligible.count() == 1:
+        return eligible.first()
     return None
-
-
-def _available_reservations(include_pk=None):
-    query = Q(performed_service__isnull=True)
-    if include_pk:
-        query |= Q(pk=include_pk)
-    return Reservation.objects.filter(query).select_related("client")
 
 
 def _preview(form, formset):
@@ -104,20 +97,19 @@ def _preview(form, formset):
     return services_total, services_total + charge
 
 
-def _form_context(form, formset, cancel_url, current_reservation_id=None):
+def _form_context(form, formset, cancel_url):
     selected_client, client_value = _selected_client(form)
-    selected_reservation, reservation_value = _selected_reservation(form)
     services_subtotal, grand_total = _preview(form, formset)
     return {
         "form": form,
         "formset": formset,
         "cancel_url": cancel_url,
-        "has_reservation": _has_reservation(form),
+        "show_professional": form.show_professional,
         "selected_client": selected_client,
         "client_value": client_value,
-        "selected_reservation": selected_reservation,
-        "reservation_value": reservation_value,
-        "current_reservation_id": current_reservation_id,
+        "eligible_reservations": form.eligible_reservations,
+        "selected_reservation": form.selected_reservation,
+        "reservation_errors": form["reservation"].errors,
         "services_subtotal": services_subtotal,
         "grand_total": grand_total,
     }
@@ -131,6 +123,11 @@ def _save_attention(form, formset):
         formset.save()
         attention.recalculate_total()
         attention.save(update_fields=["total_price_gs", "updated_at"])
+        if attention.reservation_id:
+            reservation = attention.reservation
+            reservation.status = StatusChoices.ATTENDED
+            reservation.attended_at = attention.performed_at
+            reservation.save(update_fields=["status", "attended_at", "updated_at"])
         return attention
 
 
@@ -183,7 +180,7 @@ def performed_service_create(request):
             return redirect("atenciones:detalle", pk=attention.pk)
     context = _page(
         "Nueva atención",
-        "Elegí la reserva o la clienta, la profesional y los servicios.",
+        "Elegí la clienta, la profesional y los servicios.",
         [
             {"label": "Atenciones", "url": reverse("atenciones:lista")},
             {"label": "Nueva"},
@@ -248,7 +245,6 @@ def performed_service_edit(request, pk):
             form,
             formset,
             reverse("atenciones:detalle", kwargs={"pk": attention.pk}),
-            current_reservation_id=attention.reservation_id,
         )
     )
     context["attention"] = attention
@@ -267,43 +263,106 @@ def performed_service_delete(request, pk):
     return redirect("atenciones:lista")
 
 
+def _options_for_request(client, performed_raw, attention_raw, reservation_raw, keep):
+    performed_at = parse_performed_at(performed_raw)
+    day = attention_day(performed_at) if performed_at else None
+    attention = _attention_from_request(attention_raw)
+    eligible = eligible_reservations(client, day, attention)
+    selected = _reservation_choice(eligible, reservation_raw, keep=keep)
+    return {
+        "eligible_reservations": eligible,
+        "selected_reservation": selected,
+        "reservation_errors": [],
+    }
+
+
 @vary_on_headers("HX-Request")
 @require_GET
-def reservation_search(request):
-    query = (request.GET.get("reserva_q") or request.GET.get("q") or "").strip()
-    include_pk = _include_pk(request.GET.get("actual"))
-    reservations = Reservation.objects.none()
+def client_search(request):
+    query = (request.GET.get("client_q") or "").strip()
+    clients = Client.objects.none()
     if query:
-        available = _available_reservations(include_pk)
-        matched = available.filter(client__in=Client.objects.search(query))
-        if query.isdigit():
-            matched = (matched | available.filter(pk=int(query))).distinct()
-        reservations = matched.order_by("-scheduled_at", "-pk")[:SEARCH_LIMIT]
+        clients = Client.objects.search(query).distinct()[:SEARCH_LIMIT]
     return render(
         request,
-        "performed_services/partials/reservation_results.html",
+        "performed_services/partials/client_results.html",
+        {"clients": clients, "query": query},
+    )
+
+
+@vary_on_headers("HX-Request")
+@require_GET
+def client_select(request, pk):
+    client = get_object_or_404(Client, pk=pk)
+    context = {
+        "selected_client": client,
+        "client_value": client.pk,
+    }
+    context.update(
+        _options_for_request(
+            client,
+            request.GET.get("performed_at"),
+            request.GET.get("atencion"),
+            None,
+            keep=False,
+        )
+    )
+    return render(request, "performed_services/partials/client_selected.html", context)
+
+
+@vary_on_headers("HX-Request")
+@require_http_methods(["GET", "POST"])
+def client_create_modal(request):
+    form = ClientForm(request.POST or None)
+    if request.method == "POST" and form.is_valid():
+        client = form.save()
+        context = {
+            "selected_client": client,
+            "client_value": client.pk,
+            "oob": True,
+        }
+        context.update(
+            _options_for_request(
+                client,
+                request.POST.get("performed_at"),
+                request.POST.get("atencion"),
+                None,
+                keep=False,
+            )
+        )
+        response = render(
+            request,
+            "performed_services/partials/client_created.html",
+            context,
+        )
+        response["HX-Reswap"] = "none"
+        response["HX-Trigger-After-Settle"] = "closeNewClientModal"
+        return response
+    return render(
+        request,
+        "reservations/partials/client_modal_form.html",
         {
-            "reservations": reservations,
-            "query": query,
-            "current_reservation_id": include_pk,
+            "form": form,
+            "form_action": reverse("atenciones:clienta_nueva"),
+            "hx_include": "#id_performed_at,[name=atencion]",
         },
     )
 
 
 @vary_on_headers("HX-Request")
 @require_GET
-def reservation_select(request, pk):
-    include_pk = _include_pk(request.GET.get("actual"))
-    reservation = get_object_or_404(_available_reservations(include_pk), pk=pk)
-    return render(
-        request,
-        "performed_services/partials/reservation_picker.html",
-        {
-            "selected_reservation": reservation,
-            "reservation_value": reservation.pk,
-            "current_reservation_id": include_pk or reservation.pk,
-        },
+def reservation_options(request):
+    raw_client = (request.GET.get("client") or "").strip()
+    client = Client.objects.filter(pk=int(raw_client)).first() if raw_client.isdigit() else None
+    keep = request.GET.get("conservar") in {"1", "on", "true", "True"}
+    context = _options_for_request(
+        client,
+        request.GET.get("performed_at"),
+        request.GET.get("atencion"),
+        request.GET.get("reservation"),
+        keep=keep,
     )
+    return render(request, "performed_services/partials/reservation_field.html", context)
 
 
 @vary_on_headers("HX-Request")
