@@ -935,6 +935,45 @@ class PerformedServiceViewTests(TestCase):
         self.assertContains(shown, "Benitez, Lucia")
         self.assertContains(shown, "Ortiz, Marta")
 
+    def test_edit_without_an_active_professional_shows_the_field_and_rejects_the_save(self):
+        self.professional.is_active = False
+        self.professional.save()
+        self.other_professional.is_active = False
+        self.other_professional.save()
+        attention = PerformedService.objects.create(
+            client=self.other_client,
+            professional=self.professional,
+            performed_at=aware(2026, 3, 20, 11, 0),
+        )
+        item = PerformedServiceItem.objects.create(
+            performed_service=attention,
+            service=self.manicure,
+            unit_price_gs=70000,
+            quantity=1,
+        )
+        page = self.client.get(reverse("atenciones:editar", kwargs={"pk": attention.pk}))
+        self.assertContains(page, '<select name="professional"')
+
+        response = self.client.post(
+            reverse("atenciones:editar", kwargs={"pk": attention.pk}),
+            {
+                "reservation": "",
+                "client": str(self.other_client.pk),
+                "professional": str(self.professional.pk),
+                "performed_at": "2026-03-20T11:00",
+                "notes": "Cambio",
+                "additional_charge_gs": "0",
+                "additional_charge_description": "",
+                **management(1, initial=1),
+                **item_data(0, self.manicure, 70000, item_id=item.pk),
+            },
+        )
+        attention.refresh_from_db()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Elegí una profesional activa.")
+        self.assertEqual(attention.notes, "")
+
     def test_the_list_filter_still_includes_inactive_professionals(self):
         inactive = make_professional(
             first_name="Nora",

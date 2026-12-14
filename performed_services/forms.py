@@ -190,7 +190,9 @@ class PerformedServiceForm(TablerModelForm):
             if active.count() == 1:
                 cleaned["professional"] = active.get()
         professional = cleaned.get("professional")
-        if professional and not professional.is_active:
+        if not Professional.objects.filter(is_active=True).exists():
+            self.add_error("professional", INACTIVE_PROFESSIONAL)
+        elif professional and not professional.is_active:
             if not self.instance.pk or self.instance.professional_id != professional.pk:
                 self.add_error("professional", INACTIVE_PROFESSIONAL)
         client = cleaned.get("client")
