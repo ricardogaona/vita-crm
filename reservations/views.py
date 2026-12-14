@@ -139,6 +139,12 @@ def reservation_detail(request, pk):
 @require_http_methods(["GET", "POST"])
 def reservation_edit(request, pk):
     reservation = get_object_or_404(Reservation.objects.select_related("client"), pk=pk)
+    if reservation.has_performed_services():
+        messages.error(
+            request,
+            "No se puede editar esta reserva porque tiene servicios realizados.",
+        )
+        return redirect("reservas:detalle", pk=reservation.pk)
     form = ReservationForm(request.POST or None, instance=reservation)
     if request.method == "POST" and form.is_valid():
         reservation = form.save()

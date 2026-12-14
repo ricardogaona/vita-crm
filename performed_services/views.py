@@ -14,7 +14,7 @@ from django.views.decorators.vary import vary_on_headers
 from clients.forms import ClientForm
 from clients.models import Client
 from professionals.models import Professional
-from reservations.models import StatusChoices
+from reservations.models import Reservation, StatusChoices
 from services.models import Service
 
 from .forms import PerformedServiceForm, PerformedServiceItemForm, build_item_formset
@@ -115,14 +115,39 @@ def _form_context(form, formset, cancel_url):
     }
 
 
+def _reopen_attended_reservation(reservation, marked_at):
+    """Vuelve a Confirmada solo si esta atención la dejó Atendida."""
+    if reservation is None or reservation.status != StatusChoices.ATTENDED:
+        return
+    if reservation.attended_at != marked_at:
+        return
+    reservation.status = StatusChoices.CONFIRMED
+    reservation.attended_at = None
+    reservation.save(update_fields=["status", "attended_at", "updated_at"])
+
+
 def _save_attention(form, formset):
     with transaction.atomic():
+        # La validación del formulario ya pisó la reserva en memoria.
+        previous_id = None
+        marked_at = None
+        if form.instance.pk:
+            stored = (
+                PerformedService.objects.filter(pk=form.instance.pk)
+                .values_list("reservation_id", "performed_at")
+                .first()
+            )
+            if stored is not None:
+                previous_id, marked_at = stored
         attention = form.save(commit=False)
         attention.save()
         formset.instance = attention
         formset.save()
         attention.recalculate_total()
         attention.save(update_fields=["total_price_gs", "updated_at"])
+        if previous_id and previous_id != attention.reservation_id:
+            previous = Reservation.objects.get(pk=previous_id)
+            _reopen_attended_reservation(previous, marked_at)
         if attention.reservation_id:
             reservation = attention.reservation
             reservation.status = StatusChoices.ATTENDED
@@ -254,11 +279,15 @@ def performed_service_edit(request, pk):
 @require_POST
 def performed_service_delete(request, pk):
     attention = get_object_or_404(
-        PerformedService.objects.select_related("client"),
+        PerformedService.objects.select_related("client", "reservation"),
         pk=pk,
     )
     name = str(attention.client)
-    attention.delete()
+    with transaction.atomic():
+        reservation = attention.reservation
+        marked_at = attention.performed_at
+        attention.delete()
+        _reopen_attended_reservation(reservation, marked_at)
     messages.success(request, f"Se eliminó la atención de {name}.")
     return redirect("atenciones:lista")
 

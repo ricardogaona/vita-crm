@@ -3,8 +3,8 @@
 {% block title %}{{ reservation }} · Vita CRM{% endblock %}
 
 {% block page_actions %}
-  <a class="btn btn-primary" href="{% url 'reservas:editar' reservation.pk %}">Editar</a>
   {% if not reservation.has_performed_services %}
+    <a class="btn btn-primary" href="{% url 'reservas:editar' reservation.pk %}">Editar</a>
     <form method="post" action="{% url 'reservas:eliminar' reservation.pk %}">
       {% csrf_token %}
       <button type="submit" class="btn btn-danger">Eliminar</button>

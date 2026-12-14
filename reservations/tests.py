@@ -10,6 +10,8 @@ from django.urls import reverse
 from django.utils import timezone
 
 from clients.models import Client
+from performed_services.models import PerformedService
+from professionals.models import Professional
 
 from .models import Reservation, StatusChoices
 
@@ -182,6 +184,103 @@ class ReservationViewTests(TestCase):
         self.assertContains(edited, "Quitar clienta")
         self.assertContains(edited, "2026-03-15T15:00")
 
+    def _attention(self, reservation):
+        professional = Professional.objects.create(
+            first_name="Lucia",
+            last_name="Benitez",
+            identification_number="4455667",
+            phone="+595981100",
+            email="lucia@example.com",
+        )
+        return PerformedService.objects.create(
+            client=reservation.client,
+            reservation=reservation,
+            professional=professional,
+            performed_at=aware(2026, 3, 15, 16, 0),
+        )
+
+    def test_a_reservation_with_an_attention_cannot_be_opened_or_saved(self):
+        reservation = self._reservation(notes="Ventana")
+        self._attention(reservation)
+        edit_url = reverse("reservas:editar", kwargs={"pk": reservation.pk})
+
+        detail = self.client.get(reverse("reservas:detalle", kwargs={"pk": reservation.pk}))
+        self.assertNotContains(detail, edit_url)
+
+        opened = self.client.get(edit_url, follow=True)
+        self.assertContains(
+            opened,
+            "No se puede editar esta reserva porque tiene servicios realizados.",
+        )
+        self.assertNotContains(opened, 'name="scheduled_at"')
+
+        saved = self.client.post(
+            edit_url,
+            {
+                "client": self.client_record.pk,
+                "scheduled_at": "2026-03-15T18:00",
+                "status": StatusChoices.CANCELLED,
+                "attended_at": "",
+                "notes": "Cambio",
+            },
+            follow=True,
+        )
+        reservation.refresh_from_db()
+
+        self.assertContains(
+            saved,
+            "No se puede editar esta reserva porque tiene servicios realizados.",
+        )
+        self.assertEqual(reservation.notes, "Ventana")
+        self.assertEqual(reservation.status, StatusChoices.PENDING)
+        self.assertEqual(
+            timezone.localtime(reservation.scheduled_at),
+            aware(2026, 3, 15, 15, 0),
+        )
+
+    def test_an_attended_reservation_without_an_attention_can_be_edited(self):
+        reservation = self._reservation(status=StatusChoices.ATTENDED)
+        edit_url = reverse("reservas:editar", kwargs={"pk": reservation.pk})
+
+        detail = self.client.get(reverse("reservas:detalle", kwargs={"pk": reservation.pk}))
+        self.assertContains(detail, edit_url)
+
+        opened = self.client.get(edit_url)
+        self.assertEqual(opened.status_code, 200)
+        self.assertContains(opened, 'name="scheduled_at"')
+
+        saved = self.client.post(
+            edit_url,
+            {
+                "client": self.client_record.pk,
+                "scheduled_at": "2026-03-15T15:00",
+                "status": StatusChoices.ATTENDED,
+                "attended_at": "",
+                "notes": "A mano",
+            },
+        )
+        reservation.refresh_from_db()
+
+        self.assertRedirects(saved, reverse("reservas:detalle", kwargs={"pk": reservation.pk}))
+        self.assertEqual(reservation.status, StatusChoices.ATTENDED)
+        self.assertIsNone(reservation.attended_at)
+        self.assertEqual(reservation.notes, "A mano")
+
+    def test_delete_stays_blocked_when_the_reservation_has_an_attention(self):
+        reservation = self._reservation()
+        self._attention(reservation)
+        response = self.client.post(
+            reverse("reservas:eliminar", kwargs={"pk": reservation.pk}),
+            follow=True,
+        )
+
+        self.assertContains(response, "servicios realizados")
+        self.assertTrue(Reservation.objects.filter(pk=reservation.pk).exists())
+        self.assertNotContains(
+            response,
+            reverse("reservas:editar", kwargs={"pk": reservation.pk}),
+        )
+
     def test_detail_shows_the_reservation_without_performed_services(self):
         reservation = self._reservation(notes="Ventana")
         response = self.client.get(reverse("reservas:detalle", kwargs={"pk": reservation.pk}))
@@ -344,3 +443,50 @@ class ClientPickerTests(TestCase):
         self.assertContains(response, 'id="new-client-modal-body"', count=0)
         self.assertFalse(Client.objects.filter(last_name="Lopez").exists())
         self.assertFalse(Reservation.objects.exists())
+
+
+class ReservationAdminTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_superuser("admin", "admin@example.com", "password")
+        self.client.force_login(self.user)
+        self.client_record = Client.objects.create(first_name="Ana", last_name="Gomez")
+
+    def test_admin_can_still_edit_a_reservation_that_has_an_attention(self):
+        reservation = Reservation.objects.create(
+            client=self.client_record,
+            scheduled_at=aware(2026, 3, 15, 15, 0),
+            status=StatusChoices.ATTENDED,
+            attended_at=aware(2026, 3, 15, 16, 30),
+            notes="Ventana",
+        )
+        professional = Professional.objects.create(
+            first_name="Lucia",
+            last_name="Benitez",
+            identification_number="4455667",
+            phone="+595981100",
+            email="lucia@example.com",
+        )
+        PerformedService.objects.create(
+            client=self.client_record,
+            reservation=reservation,
+            professional=professional,
+            performed_at=aware(2026, 3, 15, 16, 30),
+        )
+
+        change_url = reverse("admin:reservations_reservation_change", args=[reservation.pk])
+        edited = self.client.post(
+            change_url,
+            {
+                "client": self.client_record.pk,
+                "scheduled_at_0": "2026-03-15",
+                "scheduled_at_1": "15:00:00",
+                "status": StatusChoices.ATTENDED,
+                "notes": "Desde el admin",
+            },
+        )
+        reservation.refresh_from_db()
+
+        self.assertRedirects(edited, reverse("admin:reservations_reservation_changelist"))
+        self.assertEqual(reservation.notes, "Desde el admin")
+        self.assertEqual(reservation.status, StatusChoices.ATTENDED)
+        self.assertEqual(timezone.localtime(reservation.attended_at), aware(2026, 3, 15, 16, 30))

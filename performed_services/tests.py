@@ -580,10 +580,59 @@ class PerformedServiceViewTests(TestCase):
         self.assertFalse(PerformedService.objects.exists())
         self.assertFalse(PerformedServiceItem.objects.exists())
         self.assertTrue(Reservation.objects.filter(pk=self.reservation.pk).exists())
+        self.reservation.refresh_from_db()
+        self.assertEqual(self.reservation.status, StatusChoices.PENDING)
+        self.assertIsNone(self.reservation.attended_at)
         reservation_page = self.client.get(
             reverse("reservas:detalle", kwargs={"pk": self.reservation.pk})
         )
         self.assertContains(reservation_page, "Esta reserva todavía no tiene servicios realizados.")
+
+    def test_deleting_the_attention_reopens_the_reservation_it_marked_attended(self):
+        self._confirm()
+        self.client.post(reverse("atenciones:nueva"), self._payload())
+        attention = PerformedService.objects.get()
+        self.reservation.refresh_from_db()
+        self.assertEqual(self.reservation.status, StatusChoices.ATTENDED)
+
+        response = self.client.post(
+            reverse("atenciones:eliminar", kwargs={"pk": attention.pk})
+        )
+        self.reservation.refresh_from_db()
+
+        self.assertRedirects(response, reverse("atenciones:lista"))
+        self.assertFalse(PerformedService.objects.exists())
+        self.assertEqual(self.reservation.status, StatusChoices.CONFIRMED)
+        self.assertIsNone(self.reservation.attended_at)
+        detail = self.client.get(
+            reverse("reservas:detalle", kwargs={"pk": self.reservation.pk})
+        )
+        self.assertContains(detail, "Confirmada")
+        self.assertNotContains(detail, "16:30")
+
+    def test_deleting_the_attention_keeps_a_reservation_marked_attended_by_hand(self):
+        self.reservation.status = StatusChoices.ATTENDED
+        self.reservation.attended_at = aware(2026, 3, 15, 10, 0)
+        self.reservation.save(update_fields=["status", "attended_at", "updated_at"])
+        attention = PerformedService.objects.create(
+            client=self.client_record,
+            reservation=self.reservation,
+            professional=self.professional,
+            performed_at=aware(2026, 3, 15, 16, 0),
+        )
+
+        response = self.client.post(
+            reverse("atenciones:eliminar", kwargs={"pk": attention.pk})
+        )
+        self.reservation.refresh_from_db()
+
+        self.assertRedirects(response, reverse("atenciones:lista"))
+        self.assertFalse(PerformedService.objects.exists())
+        self.assertEqual(self.reservation.status, StatusChoices.ATTENDED)
+        self.assertEqual(
+            timezone.localtime(self.reservation.attended_at),
+            aware(2026, 3, 15, 10, 0),
+        )
 
     def test_reservation_detail_links_the_attention(self):
         attention = PerformedService.objects.create(
@@ -830,6 +879,97 @@ class PerformedServiceViewTests(TestCase):
         self.assertEqual(attention.notes, "Cambio")
         self.assertEqual(attention.reservation, self.reservation)
         self.assertEqual(self.reservation.status, StatusChoices.ATTENDED)
+
+    def test_choosing_another_reservation_reopens_the_previous_one(self):
+        self._confirm()
+        self.client.post(reverse("atenciones:nueva"), self._payload())
+        attention = PerformedService.objects.get()
+        other = make_reservation(
+            self.client_record,
+            scheduled_at=aware(2026, 3, 15, 9, 0),
+            status=StatusChoices.CONFIRMED,
+        )
+        items = list(attention.items.order_by("pk"))
+
+        response = self.client.post(
+            reverse("atenciones:editar", kwargs={"pk": attention.pk}),
+            self._payload(
+                reservation=str(other.pk),
+                **management(2, initial=2),
+                **item_data(0, self.manicure, 70000, item_id=items[0].pk),
+                **item_data(1, self.pedicure, 90000, item_id=items[1].pk),
+            ),
+        )
+        attention.refresh_from_db()
+        self.reservation.refresh_from_db()
+        other.refresh_from_db()
+
+        self.assertRedirects(response, reverse("atenciones:detalle", kwargs={"pk": attention.pk}))
+        self.assertEqual(attention.reservation, other)
+        self.assertEqual(self.reservation.status, StatusChoices.CONFIRMED)
+        self.assertIsNone(self.reservation.attended_at)
+        self.assertEqual(other.status, StatusChoices.ATTENDED)
+        self.assertEqual(timezone.localtime(other.attended_at), aware(2026, 3, 15, 16, 30))
+
+    def test_unlinking_the_reservation_reopens_it(self):
+        self._confirm()
+        self.client.post(reverse("atenciones:nueva"), self._payload())
+        attention = PerformedService.objects.get()
+        items = list(attention.items.order_by("pk"))
+
+        response = self.client.post(
+            reverse("atenciones:editar", kwargs={"pk": attention.pk}),
+            self._payload(
+                reservation="",
+                performed_at="2026-03-10T11:00",
+                **management(2, initial=2),
+                **item_data(0, self.manicure, 70000, item_id=items[0].pk),
+                **item_data(1, self.pedicure, 90000, item_id=items[1].pk),
+            ),
+        )
+        attention.refresh_from_db()
+        self.reservation.refresh_from_db()
+
+        self.assertRedirects(response, reverse("atenciones:detalle", kwargs={"pk": attention.pk}))
+        self.assertIsNone(attention.reservation)
+        self.assertEqual(attention.client, self.client_record)
+        self.assertEqual(self.reservation.status, StatusChoices.CONFIRMED)
+        self.assertIsNone(self.reservation.attended_at)
+        detail = self.client.get(reverse("atenciones:detalle", kwargs={"pk": attention.pk}))
+        self.assertContains(detail, "Sin reserva")
+
+    def test_a_failed_save_leaves_the_previous_reservation_attended(self):
+        self._confirm()
+        self.client.post(reverse("atenciones:nueva"), self._payload())
+        attention = PerformedService.objects.get()
+        self.reservation.refresh_from_db()
+        attended_at = self.reservation.attended_at
+        other = make_reservation(
+            self.client_record,
+            scheduled_at=aware(2026, 3, 15, 9, 0),
+            status=StatusChoices.CONFIRMED,
+        )
+        items = list(attention.items.order_by("pk"))
+
+        response = self.client.post(
+            reverse("atenciones:editar", kwargs={"pk": attention.pk}),
+            self._payload(
+                reservation=str(other.pk),
+                **management(2, initial=2),
+                **item_data(0, self.manicure, 70000, quantity=0, item_id=items[0].pk),
+                **item_data(1, self.pedicure, 90000, item_id=items[1].pk),
+            ),
+        )
+        attention.refresh_from_db()
+        self.reservation.refresh_from_db()
+        other.refresh_from_db()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(attention.reservation, self.reservation)
+        self.assertEqual(self.reservation.status, StatusChoices.ATTENDED)
+        self.assertEqual(self.reservation.attended_at, attended_at)
+        self.assertEqual(other.status, StatusChoices.CONFIRMED)
+        self.assertIsNone(other.attended_at)
 
     def test_a_future_date_is_rejected(self):
         tomorrow = timezone.localdate() + timedelta(days=1)
