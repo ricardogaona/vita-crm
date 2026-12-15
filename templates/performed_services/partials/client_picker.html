@@ -36,6 +36,23 @@
     <div id="client-search-results" class="mt-2"></div>
   </div>
   <input type="hidden" name="client" id="id_client" value="{% if selected_client %}{{ selected_client.pk }}{% elif client_value %}{{ client_value }}{% endif %}">
+  <template id="client-search-failure">
+    <div class="list-group">
+      <div class="list-group-item" role="alert" data-client-search-error>
+        No se pudieron buscar las clientas.
+        <button
+          type="button"
+          class="btn btn-sm ms-2"
+          data-client-search-retry
+          hx-get="{% url 'atenciones:clientas_buscar' %}"
+          hx-include="#id_client_search"
+          hx-target="#client-search-results"
+          hx-swap="innerHTML"
+        >Reintentar</button>
+      </div>
+      {% include "performed_services/partials/client_create_option.html" %}
+    </div>
+  </template>
   {% if form and form.client.errors %}
     <div class="invalid-feedback d-block" id="id_client-error">
       {% for error in form.client.errors %}

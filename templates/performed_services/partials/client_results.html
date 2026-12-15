@@ -8,6 +8,8 @@
         hx-include="#id_performed_at,[name=atencion]"
         hx-target="#attention-client-picker"
         hx-swap="outerHTML"
+        hx-disabled-elt="#attention-save"
+        hx-sync="#attention-reservation-slot:replace"
       >
         {{ client }}
         {% if client.identification_number %}
@@ -20,16 +22,6 @@
     {% empty %}
       <div class="list-group-item text-secondary">No hay clientas que coincidan.</div>
     {% endfor %}
-    <button
-      type="button"
-      class="list-group-item list-group-item-action"
-      hx-get="{% url 'atenciones:clienta_nueva' %}"
-      hx-target="#new-client-modal-body"
-      hx-swap="innerHTML"
-      data-bs-toggle="modal"
-      data-bs-target="#new-client-modal"
-    >
-      + Crear nueva clienta
-    </button>
+    {% include "performed_services/partials/client_create_option.html" %}
   </div>
 {% endif %}

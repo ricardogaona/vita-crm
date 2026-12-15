@@ -103,6 +103,8 @@ class PerformedServiceForm(TablerModelForm):
                 "hx-target": "#attention-reservation-slot",
                 "hx-swap": "innerHTML",
                 "hx-include": "#id_client,#id_reservation,[name=atencion]",
+                "hx-disabled-elt": "#attention-save",
+                "hx-sync": "#attention-reservation-slot:replace",
             }
         )
         if not self.is_bound and not self.instance.pk:
@@ -213,13 +215,13 @@ class PerformedServiceForm(TablerModelForm):
         if performed_at is not None and attention_day(reservation.scheduled_at) != day:
             self.add_error("reservation", OTHER_DAY)
         own = bool(self.instance.pk and reservation.pk == self.instance.reservation_id)
-        if reservation.status != StatusChoices.CONFIRMED and not own:
-            self.add_error("reservation", NOT_CONFIRMED)
         taken = PerformedService.objects.filter(reservation=reservation)
         if self.instance.pk:
             taken = taken.exclude(pk=self.instance.pk)
         if taken.exists():
             self.add_error("reservation", RESERVATION_TAKEN)
+        elif reservation.status != StatusChoices.CONFIRMED and not own:
+            self.add_error("reservation", NOT_CONFIRMED)
         if "reservation" not in self.errors:
             cleaned["client"] = reservation.client
         return cleaned

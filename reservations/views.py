@@ -2,6 +2,7 @@ from datetime import datetime
 
 from django.contrib import messages
 from django.core.paginator import Paginator
+from django.db import transaction
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
@@ -43,6 +44,13 @@ def _parse_date(raw):
         return datetime.strptime(text, "%Y-%m-%d").date(), text
     except ValueError:
         return None, ""
+
+
+def _posted_client_id(data):
+    raw = str(data.get("client") or "").strip()
+    if raw.isdigit():
+        return int(raw)
+    return None
 
 
 def _performed_service(reservation):
@@ -90,7 +98,9 @@ def reservation_list(request):
 def reservation_create(request):
     form = ReservationForm(request.POST or None)
     if request.method == "POST" and form.is_valid():
-        reservation = form.save()
+        with transaction.atomic():
+            Client.objects.lock_for_update(form.cleaned_data["client"].pk)
+            reservation = form.save()
         messages.success(request, f"Se registró la reserva de {reservation.client}.")
         return redirect("reservas:detalle", pk=reservation.pk)
     selected, client_value = _selected_client(form)
@@ -139,17 +149,36 @@ def reservation_detail(request, pk):
 @require_http_methods(["GET", "POST"])
 def reservation_edit(request, pk):
     reservation = get_object_or_404(Reservation.objects.select_related("client"), pk=pk)
-    if reservation.has_performed_services():
+    if request.method != "POST" and reservation.has_performed_services():
         messages.error(
             request,
             "No se puede editar esta reserva porque tiene servicios realizados.",
         )
         return redirect("reservas:detalle", pk=reservation.pk)
-    form = ReservationForm(request.POST or None, instance=reservation)
-    if request.method == "POST" and form.is_valid():
-        reservation = form.save()
-        messages.success(request, f"Se actualizó la reserva de {reservation.client}.")
-        return redirect("reservas:detalle", pk=reservation.pk)
+    if request.method == "POST":
+        with transaction.atomic():
+            Client.objects.lock_for_update(
+                reservation.client_id,
+                _posted_client_id(request.POST),
+            )
+            reservation = (
+                Reservation.objects.select_for_update()
+                .select_related("client")
+                .get(pk=reservation.pk)
+            )
+            if reservation.has_performed_services():
+                messages.error(
+                    request,
+                    "No se puede editar esta reserva porque tiene servicios realizados.",
+                )
+                return redirect("reservas:detalle", pk=reservation.pk)
+            form = ReservationForm(request.POST, instance=reservation)
+            if form.is_valid():
+                reservation = form.save()
+                messages.success(request, f"Se actualizó la reserva de {reservation.client}.")
+                return redirect("reservas:detalle", pk=reservation.pk)
+    else:
+        form = ReservationForm(instance=reservation)
     selected, client_value = _selected_client(form)
     context = _page(
         f"Editar {reservation}",

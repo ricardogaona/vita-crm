@@ -1,11 +1,14 @@
+import time
 from datetime import datetime, timedelta
+from threading import Event, Thread
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, connection, transaction
 from django.db.models.deletion import ProtectedError
-from django.test import TestCase
+from django.test import Client as HttpClient
+from django.test import TestCase, TransactionTestCase
 from django.urls import reverse
 from django.utils import timezone
 
@@ -430,7 +433,9 @@ class PerformedServiceViewTests(TestCase):
         self.assertContains(response, "Elegí la clienta, la profesional y los servicios.")
         self.assertNotContains(response, "¿Tiene reserva?")
         self.assertNotContains(response, "+ Nueva clienta")
-        self.assertNotContains(response, "+ Crear nueva clienta")
+        idle_picker = html.split('id="attention-client-picker"', 1)[1]
+        idle_picker = idle_picker.split('<template id="client-search-failure">', 1)[0]
+        self.assertNotIn("+ Crear nueva clienta", idle_picker)
         self.assertNotContains(response, "Buscar reserva")
         self.assertNotContains(response, 'id="id_reservation_search"')
         self.assertContains(response, "2026-06-01T09:05")
@@ -475,7 +480,73 @@ class PerformedServiceViewTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Esa reserva ya tiene una atención.")
+        self.assertNotContains(response, "Esa reserva no está confirmada.")
         self.assertEqual(PerformedService.objects.count(), 1)
+
+    def test_an_ineligible_reservation_is_not_replaced_on_save(self):
+        self._confirm()
+        remaining = self._confirm(
+            make_reservation(
+                self.client_record,
+                scheduled_at=aware(2026, 3, 15, 9, 0),
+                status=StatusChoices.CONFIRMED,
+            )
+        )
+        self.reservation.status = StatusChoices.CANCELLED
+        self.reservation.save(update_fields=["status", "updated_at"])
+
+        response = self.client.post(reverse("atenciones:nueva"), self._payload())
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Esa reserva no está confirmada.")
+        self.assertContains(response, "Gomez, Ana")
+        self.assertContains(response, "2026-03-15T16:30")
+        self.assertContains(response, f'value="{self.professional.pk}" selected')
+        self.assertContains(response, "Ventana")
+        self.assertContains(response, "Diseño personalizado")
+        self.assertContains(response, "GEL-001 — Manicura")
+        self.assertContains(response, "PED-001 — Pedicura")
+        self.assertContains(response, 'value="70000"')
+        self.assertContains(response, 'value="90000"')
+        self.assertContains(response, f"09:00 · RES-{remaining.pk:04d}")
+        self.assertContains(response, 'value="" selected')
+        self.assertNotContains(response, f'value="{remaining.pk}" selected')
+        self.assertNotContains(response, f"RES-{self.reservation.pk:04d}")
+        self.assertFalse(PerformedService.objects.exists())
+        self.reservation.refresh_from_db()
+        remaining.refresh_from_db()
+        self.assertEqual(self.reservation.status, StatusChoices.CANCELLED)
+        self.assertEqual(remaining.status, StatusChoices.CONFIRMED)
+
+    def test_when_no_eligible_reservation_remains_the_next_save_omits_it(self):
+        self._confirm()
+        self.reservation.status = StatusChoices.CANCELLED
+        self.reservation.save(update_fields=["status", "updated_at"])
+
+        failed = self.client.post(reverse("atenciones:nueva"), self._payload())
+
+        self.assertEqual(failed.status_code, 200)
+        self.assertContains(failed, "Esa reserva no está confirmada.")
+        self.assertNotContains(failed, 'name="reservation"')
+        self.assertContains(failed, "Gomez, Ana")
+        self.assertContains(failed, "Ventana")
+        self.assertContains(failed, "GEL-001 — Manicura")
+        self.assertFalse(PerformedService.objects.exists())
+
+        saved = self.client.post(
+            reverse("atenciones:nueva"),
+            self._payload(reservation=""),
+        )
+        attention = PerformedService.objects.get()
+
+        self.assertRedirects(saved, reverse("atenciones:detalle", kwargs={"pk": attention.pk}))
+        self.assertIsNone(attention.reservation)
+        self.assertEqual(attention.client, self.client_record)
+        self.assertEqual(attention.notes, "Ventana")
+        self.assertEqual(attention.professional, self.professional)
+        self.assertEqual(attention.items.count(), 2)
+        self.reservation.refresh_from_db()
+        self.assertEqual(self.reservation.status, StatusChoices.CANCELLED)
 
     def test_invalid_items_do_not_leave_an_attention(self):
         self._confirm()
@@ -1245,3 +1316,240 @@ class PerformedServiceViewTests(TestCase):
         self.assertContains(response, 'value="OLD-001 — Antiguo"')
         self.assertContains(response, "Quitar servicio")
         self.assertContains(response, f'value="{inactive.pk}"')
+
+    def test_save_stays_disabled_until_the_reservation_lookup_finishes(self):
+        page = self.client.get(reverse("atenciones:nueva"))
+        html = page.content.decode()
+        failure = html.split('id="reservation-lookup-failure"', 1)[1].split("</template>", 1)[0]
+
+        self.assertContains(
+            page,
+            '<button type="submit" class="btn btn-primary" id="attention-save">Guardar</button>',
+        )
+        self.assertContains(page, 'hx-disabled-elt="#attention-save"')
+        self.assertContains(page, 'hx-sync="#attention-reservation-slot:replace"')
+        self.assertIn("No se pudieron consultar las reservas.", failure)
+        self.assertIn("Reintentar", failure)
+        self.assertNotIn('name="reservation"', failure)
+        self.assertNotIn("no hay reservas", failure.lower())
+        self.assertIn("shouldSwap", html)
+        self.assertIn("data-reservation-lookup", html)
+
+        self._confirm()
+        options = self.client.get(
+            reverse("atenciones:reservas_opciones"),
+            {
+                "client": str(self.client_record.pk),
+                "performed_at": "2026-03-15T16:30",
+            },
+        )
+        self.assertContains(options, "data-reservation-lookup")
+        self.assertContains(options, f'data-client="{self.client_record.pk}"')
+        self.assertContains(options, 'data-day="2026-03-15"')
+        self.assertContains(options, f'value="{self.reservation.pk}" selected')
+
+        other_day = self.client.get(
+            reverse("atenciones:reservas_opciones"),
+            {
+                "client": str(self.other_client.pk),
+                "performed_at": "2026-03-16T11:00",
+            },
+        )
+        self.assertContains(other_day, f'data-client="{self.other_client.pk}"')
+        self.assertContains(other_day, 'data-day="2026-03-16"')
+        self.assertNotContains(other_day, f"RES-{self.reservation.pk:04d}")
+        self.assertNotContains(other_day, 'name="reservation"')
+
+    def test_a_failed_client_search_can_be_retried_without_looking_empty(self):
+        page = self.client.get(reverse("atenciones:nueva"))
+        html = page.content.decode()
+        failure = html.split('id="client-search-failure"', 1)[1].split("</template>", 1)[0]
+
+        self.assertIn("No se pudieron buscar las clientas.", failure)
+        self.assertIn("Reintentar", failure)
+        self.assertIn(
+            f'hx-get="{reverse("atenciones:clientas_buscar")}"',
+            failure,
+        )
+        self.assertIn('hx-target="#client-search-results"', failure)
+        self.assertIn("+ Crear nueva clienta", failure)
+        self.assertIn(f'hx-get="{reverse("atenciones:clienta_nueva")}"', failure)
+        self.assertIn("htmx.process", html)
+        self.assertNotIn("No hay clientas que coincidan.", failure)
+
+        no_match = self.client.get(
+            reverse("atenciones:clientas_buscar"),
+            {"client_q": "nadie"},
+        )
+        self.assertContains(no_match, "No hay clientas que coincidan.")
+        self.assertContains(no_match, "+ Crear nueva clienta")
+        self.assertNotContains(no_match, "No se pudieron buscar las clientas.")
+
+        found = self.client.get(
+            reverse("atenciones:clientas_buscar"),
+            {"client_q": "Ana"},
+        )
+        self.assertContains(found, 'hx-disabled-elt="#attention-save"')
+        self.assertContains(found, 'hx-sync="#attention-reservation-slot:replace"')
+
+
+class OverlappingClientOperationTests(TransactionTestCase):
+    def setUp(self):
+        self.user = User.objects.create_user("visitante", password="clave-segura")
+        self.client_record = make_client(phone="+595981555", identification_number="1234567")
+        self.professional = make_professional()
+        self.manicure = make_service()
+        self.reservation = make_reservation(self.client_record)
+
+    def _http(self):
+        http = HttpClient()
+        http.force_login(self.user)
+        return http
+
+    def _payload(self, **overrides):
+        data = {
+            "reservation": "",
+            "client": str(self.client_record.pk),
+            "professional": str(self.professional.pk),
+            "performed_at": "2026-03-15T16:30",
+            "notes": "Ventana",
+            "additional_charge_gs": "0",
+            "additional_charge_description": "",
+            **management(1),
+            **item_data(0, self.manicure, 70000),
+        }
+        data.update(overrides)
+        return data
+
+    def _hold_client(self, started, release, confirm=False):
+        try:
+            with transaction.atomic():
+                Client.objects.lock_for_update(self.client_record.pk)
+                if confirm:
+                    reservation = Reservation.objects.get(pk=self.reservation.pk)
+                    reservation.status = StatusChoices.CONFIRMED
+                    reservation.save(update_fields=["status", "updated_at"])
+                started.set()
+                if not release.wait(timeout=10):
+                    raise TimeoutError("no se soltó el bloqueo de la clienta")
+        finally:
+            connection.close()
+
+    def _wait_for_a_blocked_lock(self):
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT COUNT(*) FROM pg_locks WHERE NOT granted")
+                if cursor.fetchone()[0]:
+                    return True
+            time.sleep(0.05)
+        return False
+
+    def test_a_confirmation_that_lands_first_forces_the_attention_to_choose_it(self):
+        started = Event()
+        release = Event()
+        holder = Thread(target=self._hold_client, args=(started, release), kwargs={"confirm": True})
+        holder.start()
+        self.assertTrue(started.wait(5))
+
+        box = {}
+
+        def save():
+            try:
+                box["response"] = self._http().post(reverse("atenciones:nueva"), self._payload())
+            finally:
+                connection.close()
+
+        worker = Thread(target=save)
+        worker.start()
+        self.assertTrue(self._wait_for_a_blocked_lock())
+        release.set()
+        worker.join(10)
+        holder.join(5)
+
+        self.assertFalse(worker.is_alive())
+        response = box["response"]
+        self.assertContains(response, "Indicá la reserva.")
+        self.assertContains(response, 'value="" selected')
+        self.assertNotContains(response, f'value="{self.reservation.pk}" selected')
+        self.assertContains(response, "Ventana")
+        self.assertFalse(PerformedService.objects.exists())
+        self.reservation.refresh_from_db()
+        self.assertEqual(self.reservation.status, StatusChoices.CONFIRMED)
+        self.assertIsNone(self.reservation.attended_at)
+
+    def test_confirming_a_reservation_waits_for_the_same_client(self):
+        started = Event()
+        release = Event()
+        holder = Thread(target=self._hold_client, args=(started, release))
+        holder.start()
+        self.assertTrue(started.wait(5))
+
+        finished = Event()
+        box = {}
+
+        def confirm():
+            try:
+                box["response"] = self._http().post(
+                    reverse("reservas:editar", kwargs={"pk": self.reservation.pk}),
+                    {
+                        "client": self.client_record.pk,
+                        "scheduled_at": "2026-03-15T15:00",
+                        "status": StatusChoices.CONFIRMED,
+                        "attended_at": "",
+                        "notes": "Ventana",
+                    },
+                )
+            finally:
+                connection.close()
+                finished.set()
+
+        worker = Thread(target=confirm)
+        worker.start()
+        self.assertTrue(self._wait_for_a_blocked_lock())
+        self.assertFalse(finished.is_set())
+        release.set()
+        self.assertTrue(finished.wait(10))
+        holder.join(5)
+
+        self.reservation.refresh_from_db()
+        self.assertEqual(box["response"].status_code, 302)
+        self.assertEqual(self.reservation.status, StatusChoices.CONFIRMED)
+        self.assertEqual(self.reservation.notes, "Ventana")
+
+    def test_creating_a_reservation_waits_for_the_same_client(self):
+        started = Event()
+        release = Event()
+        holder = Thread(target=self._hold_client, args=(started, release))
+        holder.start()
+        self.assertTrue(started.wait(5))
+
+        finished = Event()
+
+        def create():
+            try:
+                self._http().post(
+                    reverse("reservas:nueva"),
+                    {
+                        "client": self.client_record.pk,
+                        "scheduled_at": "2026-03-15T18:00",
+                        "status": StatusChoices.CONFIRMED,
+                        "attended_at": "",
+                        "notes": "",
+                    },
+                )
+            finally:
+                connection.close()
+                finished.set()
+
+        worker = Thread(target=create)
+        worker.start()
+        self.assertTrue(self._wait_for_a_blocked_lock())
+        self.assertFalse(finished.is_set())
+        release.set()
+        self.assertTrue(finished.wait(10))
+        holder.join(5)
+
+        created = Reservation.objects.exclude(pk=self.reservation.pk).get()
+        self.assertEqual(created.client, self.client_record)
+        self.assertEqual(created.status, StatusChoices.CONFIRMED)

@@ -3,7 +3,7 @@ from datetime import datetime
 
 from django.contrib import messages
 from django.core.paginator import Paginator
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Count, Q
 from django.http import HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect, render
@@ -17,7 +17,12 @@ from professionals.models import Professional
 from reservations.models import Reservation, StatusChoices
 from services.models import Service
 
-from .forms import PerformedServiceForm, PerformedServiceItemForm, build_item_formset
+from .forms import (
+    RESERVATION_TAKEN,
+    PerformedServiceForm,
+    PerformedServiceItemForm,
+    build_item_formset,
+)
 from .models import PerformedService
 from .scheduling import attention_day, eligible_reservations, parse_performed_at
 
@@ -56,6 +61,24 @@ def _selected_client(form):
         return None, ""
     client = Client.objects.filter(pk=value).first()
     return client, value
+
+
+def _posted_client_id(data):
+    raw = str(data.get("client") or "").strip()
+    if raw.isdigit():
+        return int(raw)
+    return None
+
+
+def _lookup_day(raw):
+    if raw in (None, ""):
+        return ""
+    if hasattr(raw, "year"):
+        day = attention_day(raw)
+    else:
+        performed = parse_performed_at(str(raw))
+        day = attention_day(performed) if performed else None
+    return day.isoformat() if day else ""
 
 
 def _attention_from_request(raw):
@@ -110,6 +133,8 @@ def _form_context(form, formset, cancel_url):
         "eligible_reservations": form.eligible_reservations,
         "selected_reservation": form.selected_reservation,
         "reservation_errors": form["reservation"].errors,
+        "lookup_client": selected_client.pk if selected_client else "",
+        "lookup_day": _lookup_day(form["performed_at"].value()),
         "services_subtotal": services_subtotal,
         "grand_total": grand_total,
     }
@@ -156,6 +181,32 @@ def _save_attention(form, formset):
         return attention
 
 
+def _refresh_reservation_choices(form, request, attention):
+    client_id = _posted_client_id(request.POST)
+    client = Client.objects.filter(pk=client_id).first() if client_id else None
+    performed = parse_performed_at(request.POST.get("performed_at"))
+    day = attention_day(performed) if performed else None
+    current = attention if attention.pk else None
+    form.eligible_reservations = eligible_reservations(client, day, current)
+    form.selected_reservation = None
+
+
+def _bind_attention(request, attention):
+    Client.objects.lock_for_update(
+        _posted_client_id(request.POST),
+        attention.client_id if attention.pk else None,
+    )
+    form = PerformedServiceForm(request.POST, instance=attention)
+    formset = build_item_formset(request.POST, instance=attention)
+    if form.is_valid() and formset.is_valid():
+        try:
+            return _save_attention(form, formset), form, formset
+        except IntegrityError:
+            form.add_error("reservation", RESERVATION_TAKEN)
+            _refresh_reservation_choices(form, request, attention)
+    return None, form, formset
+
+
 @require_GET
 def performed_service_list(request):
     query = request.GET.get("q", "").strip()
@@ -194,15 +245,15 @@ def performed_service_list(request):
 @require_http_methods(["GET", "POST"])
 def performed_service_create(request):
     attention = PerformedService()
-    form = PerformedServiceForm(request.POST or None, instance=attention)
-    formset = build_item_formset(request.POST or None, instance=attention)
     if request.method == "POST":
-        form_valid = form.is_valid()
-        formset_valid = formset.is_valid()
-        if form_valid and formset_valid:
-            attention = _save_attention(form, formset)
-            messages.success(request, f"Se registró la atención de {attention.client}.")
-            return redirect("atenciones:detalle", pk=attention.pk)
+        with transaction.atomic():
+            saved, form, formset = _bind_attention(request, attention)
+            if saved is not None:
+                messages.success(request, f"Se registró la atención de {saved.client}.")
+                return redirect("atenciones:detalle", pk=saved.pk)
+    else:
+        form = PerformedServiceForm(instance=attention)
+        formset = build_item_formset(instance=attention)
     context = _page(
         "Nueva atención",
         "Elegí la clienta, la profesional y los servicios.",
@@ -244,15 +295,15 @@ def performed_service_edit(request, pk):
         PerformedService.objects.select_related("client", "reservation", "professional"),
         pk=pk,
     )
-    form = PerformedServiceForm(request.POST or None, instance=attention)
-    formset = build_item_formset(request.POST or None, instance=attention)
     if request.method == "POST":
-        form_valid = form.is_valid()
-        formset_valid = formset.is_valid()
-        if form_valid and formset_valid:
-            attention = _save_attention(form, formset)
-            messages.success(request, f"Se actualizó la atención de {attention.client}.")
-            return redirect("atenciones:detalle", pk=attention.pk)
+        with transaction.atomic():
+            saved, form, formset = _bind_attention(request, attention)
+            if saved is not None:
+                messages.success(request, f"Se actualizó la atención de {saved.client}.")
+                return redirect("atenciones:detalle", pk=saved.pk)
+    else:
+        form = PerformedServiceForm(instance=attention)
+        formset = build_item_formset(instance=attention)
     context = _page(
         f"Editar {attention}",
         "Los cambios quedan en la atención y en sus servicios.",
@@ -302,6 +353,8 @@ def _options_for_request(client, performed_raw, attention_raw, reservation_raw, 
         "eligible_reservations": eligible,
         "selected_reservation": selected,
         "reservation_errors": [],
+        "lookup_client": client.pk if client is not None else "",
+        "lookup_day": day.isoformat() if day else "",
     }
 
 
@@ -374,6 +427,7 @@ def client_create_modal(request):
             "form": form,
             "form_action": reverse("atenciones:clienta_nueva"),
             "hx_include": "#id_performed_at,[name=atencion]",
+            "disable_save": True,
         },
     )
 

@@ -1,3 +1,8 @@
+<div
+  data-reservation-lookup
+  data-client="{{ lookup_client|default:'' }}"
+  data-day="{{ lookup_day|default:'' }}"
+>
 {% if eligible_reservations or reservation_errors %}
   <div class="mb-3">
     {% if eligible_reservations %}
@@ -7,7 +12,7 @@
         <span class="visually-hidden"> (obligatorio)</span>
       </label>
       <select name="reservation" id="id_reservation" class="form-select" required>
-        {% if eligible_reservations|length > 1 %}
+        {% if not selected_reservation or eligible_reservations|length > 1 %}
           <option value=""{% if not selected_reservation %} selected{% endif %}>Elegí una reserva</option>
         {% endif %}
         {% for reservation in eligible_reservations %}
@@ -26,3 +31,4 @@
     {% endif %}
   </div>
 {% endif %}
+</div>

@@ -32,6 +32,13 @@ class ClientQuerySet(models.QuerySet):
             )
         return results
 
+    def lock_for_update(self, *client_ids):
+        """Bloquea esas clientas, de menor a mayor id, hasta cerrar la transacción."""
+        ids = sorted({int(pk) for pk in client_ids if pk not in (None, "")})
+        if not ids:
+            return []
+        return list(self.select_for_update().filter(pk__in=ids).order_by("pk"))
+
 
 class Client(models.Model):
     first_name = models.CharField("nombre", max_length=100)
