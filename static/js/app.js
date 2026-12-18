@@ -7,7 +7,8 @@
    including after htmx:afterSwap. Do not rebind listeners here.
 
    The Mostrar select submits its own form, so the list reloads at the
-   new page size without a second button.
+   new page size without a second button. The Estado select on
+   Seguimiento does the same.
 */
 (function () {
   "use strict";
@@ -51,13 +52,17 @@
 
   document.addEventListener("change", function (event) {
     var select = event.target;
-    if (!select || !select.form || select.getAttribute("name") !== "page_size") {
+    if (!select || !select.form) {
       return;
     }
-    if (select.form.getAttribute("aria-label") !== "Mostrar") {
-      return;
+    var name = select.getAttribute("name");
+    var label = select.form.getAttribute("aria-label");
+    if (name === "page_size" && label === "Mostrar") {
+      select.form.submit();
     }
-    select.form.submit();
+    if (name === "estado" && label === "Estado") {
+      select.form.submit();
+    }
   });
 
   document.addEventListener("htmx:afterSwap", function (event) {

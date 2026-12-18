@@ -9,6 +9,11 @@ from clients.models import Client
 from performed_services.models import PerformedService
 from reservations.models import Reservation, StatusChoices
 
+from .models import Contacto
+
+PENDIENTE = "pendiente"
+CONTACTADA = "contactada"
+
 
 def elegibles():
     """Clientas activas, con consentimiento, cuya última atención ya cumplió el plazo
@@ -27,9 +32,32 @@ def elegibles():
     )
     return (
         Client.objects.filter(is_active=True, marketing_consent=True)
-        .annotate(latest_performed_at=Subquery(latest.values("performed_at")[:1]))
+        .annotate(
+            latest_performed_at=Subquery(latest.values("performed_at")[:1]),
+            latest_id=Subquery(latest.values("pk")[:1]),
+        )
         .annotate(latest_on=TruncDate("latest_performed_at", tzinfo=zone))
         .filter(latest_on__lte=cutoff)
         .exclude(Exists(future))
+        .annotate(
+            contacto_at=Subquery(
+                Contacto.objects.filter(performed_service_id=OuterRef("latest_id")).values(
+                    "contacted_at"
+                )[:1]
+            ),
+            contacto_username=Subquery(
+                Contacto.objects.filter(performed_service_id=OuterRef("latest_id")).values(
+                    "user__username"
+                )[:1]
+            ),
+        )
         .order_by("latest_on", "last_name", "first_name", "pk")
     )
+
+
+def por_estado(estado):
+    """Elegibles del filtro: contactadas si el estado es ese, si no pendientes."""
+    rows = elegibles()
+    if estado == CONTACTADA:
+        return rows.filter(contacto_at__isnull=False)
+    return rows.filter(contacto_at__isnull=True)

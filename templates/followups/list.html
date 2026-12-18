@@ -4,6 +4,16 @@
 
 {% block dashboard_content %}
   <div class="card">
+    <div class="card-header">
+      <form method="get" action="{{ request.path }}" aria-label="Estado" class="d-flex align-items-center gap-2 mb-0">
+        <input type="hidden" name="page_size" value="{{ page_obj.paginator.per_page }}">
+        <label class="mb-0" for="estado-seguimiento">Estado</label>
+        <select id="estado-seguimiento" name="estado" class="form-select w-auto">
+          <option value="pendiente"{% if not contactada %} selected{% endif %}>Pendientes</option>
+          <option value="contactada"{% if contactada %} selected{% endif %}>Contactadas</option>
+        </select>
+      </form>
+    </div>
     {% if page_obj.object_list %}
       <div class="table-responsive">
         <table class="table table-vcenter card-table">
@@ -12,6 +22,10 @@
               <th scope="col">Clienta</th>
               <th scope="col">Teléfono</th>
               <th scope="col">Fecha</th>
+              {% if contactada %}
+                <th scope="col">Contacto</th>
+              {% endif %}
+              <th scope="col"><span class="visually-hidden">Acciones</span></th>
             </tr>
           </thead>
           <tbody>
@@ -20,11 +34,24 @@
                 <td>{{ client.last_name }}, {{ client.first_name }}</td>
                 <td>
                   {{ client.phone|default:"—" }}
-                  {% if client.whatsapp_url %}
+                  {% if client.whatsapp_url and not contactada %}
                     <a class="btn btn-sm ms-2" href="{{ client.whatsapp_url }}">WhatsApp</a>
                   {% endif %}
                 </td>
                 <td>{{ client.latest_on|date:"j/n/Y" }}</td>
+                {% if contactada %}
+                  <td>{{ client.contacto_at|date:"j/n/Y H:i" }} {{ client.contacto_username }}</td>
+                {% endif %}
+                <td>
+                  <form method="post" action="{% if contactada %}{% url 'seguimiento:quitar' client.pk %}{% else %}{% url 'seguimiento:marcar' client.pk %}{% endif %}">
+                    {% csrf_token %}
+                    {% if request.GET.estado %}
+                      <input type="hidden" name="estado" value="{{ request.GET.estado }}">
+                    {% endif %}
+                    <input type="hidden" name="page_size" value="{{ page_obj.paginator.per_page }}">
+                    <button type="submit" class="btn btn-sm">{% if contactada %}Quitar contacto{% else %}Marcar contactada{% endif %}</button>
+                  </form>
+                </td>
               </tr>
             {% endfor %}
           </tbody>
@@ -36,7 +63,11 @@
       </div>
     {% else %}
       <div class="card-body">
-        {% include "components/empty_state.html" with title="Sin pendientes" message="No hay clientas pendientes de seguimiento." icon="ti-message" %}
+        {% if contactada %}
+          {% include "components/empty_state.html" with title="Sin contactadas" message="No hay clientas contactadas en este seguimiento." icon="ti-message" %}
+        {% else %}
+          {% include "components/empty_state.html" with title="Sin pendientes" message="No hay clientas pendientes de seguimiento." icon="ti-message" %}
+        {% endif %}
       </div>
     {% endif %}
   </div>
