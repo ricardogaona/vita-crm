@@ -24,8 +24,8 @@
             {% if attention %}
               <input type="hidden" name="atencion" value="{{ attention.pk }}">
             {% endif %}
-            {% include "performed_services/partials/client_picker.html" %}
             {% include "components/form_field.html" with field=form.performed_at %}
+            {% include "performed_services/partials/client_picker.html" %}
             <div id="attention-reservation-slot">
               {% include "performed_services/partials/reservation_field.html" %}
             </div>
