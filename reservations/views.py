@@ -223,7 +223,7 @@ def reservation_delete(request, pk):
 @vary_on_headers("HX-Request")
 @require_GET
 def client_search(request):
-    query = request.GET.get("q", "").strip()
+    query = (request.GET.get("client_q") or "").strip()
     clients = Client.objects.none()
     if query:
         clients = Client.objects.search(query)[:SEARCH_LIMIT]

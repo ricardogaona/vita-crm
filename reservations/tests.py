@@ -173,13 +173,21 @@ class ReservationViewTests(TestCase):
 
     def test_create_and_edit_pages_offer_a_new_client(self):
         created = self.client.get(reverse("reservas:nueva"))
-        self.assertContains(created, "+ Nueva clienta")
+        created_html = created.content.decode()
+        idle_picker = created_html.split('id="reservation-client-picker"', 1)[1]
+        idle_picker = idle_picker.split('<template id="client-search-failure">', 1)[0]
+        self.assertNotIn("+ Nueva clienta", idle_picker)
+        self.assertNotIn("+ Crear nueva clienta", idle_picker)
         self.assertEqual(created.context["form"]["status"].value(), StatusChoices.PENDING)
         self.assertContains(created, 'id="new-client-modal"')
 
         reservation = self._reservation()
         edited = self.client.get(reverse("reservas:editar", kwargs={"pk": reservation.pk}))
-        self.assertContains(edited, "+ Nueva clienta")
+        edited_html = edited.content.decode()
+        edited_picker = edited_html.split('id="reservation-client-picker"', 1)[1]
+        edited_picker = edited_picker.split('<template id="client-search-failure">', 1)[0]
+        self.assertNotIn("+ Nueva clienta", edited_picker)
+        self.assertNotIn("+ Crear nueva clienta", edited_picker)
         self.assertNotContains(edited, "Seleccionada:")
         self.assertContains(edited, 'value="Gomez, Ana"')
         self.assertContains(edited, "Quitar clienta")
@@ -455,12 +463,49 @@ class ClientPickerTests(TestCase):
         for query in ("Ana", "Gomez", "1234567", "981555"):
             response = self.client.get(
                 reverse("reservas:clientas_buscar"),
-                {"q": query},
+                {"client_q": query},
                 HTTP_HX_REQUEST="true",
             )
-            self.assertContains(response, "Gomez, Ana")
+            self.assertContains(response, "Gomez, Ana", count=1)
             self.assertNotContains(response, "Diaz, Beatriz")
             self.assertNotContains(response, "<!DOCTYPE html>")
+            html = response.content.decode()
+            self.assertLess(html.index("Gomez, Ana"), html.index("+ Crear nueva clienta"))
+
+        empty = self.client.get(
+            reverse("reservas:clientas_buscar"),
+            {"client_q": ""},
+            HTTP_HX_REQUEST="true",
+        )
+        self.assertNotContains(empty, "+ Crear nueva clienta")
+        self.assertNotContains(empty, "Gomez, Ana")
+
+        no_match = self.client.get(
+            reverse("reservas:clientas_buscar"),
+            {"client_q": "no-existe"},
+            HTTP_HX_REQUEST="true",
+        )
+        self.assertContains(no_match, "No hay clientas que coincidan.")
+        self.assertContains(no_match, "+ Crear nueva clienta")
+        self.assertNotContains(no_match, "Gomez, Ana")
+        self.assertNotContains(no_match, "No se pudieron buscar las clientas.")
+
+    def test_a_failed_client_search_can_be_retried_without_looking_empty(self):
+        page = self.client.get(reverse("reservas:nueva"))
+        html = page.content.decode()
+        failure = html.split('id="client-search-failure"', 1)[1].split("</template>", 1)[0]
+
+        self.assertIn("No se pudieron buscar las clientas.", failure)
+        self.assertIn("Reintentar", failure)
+        self.assertIn(
+            f'hx-get="{reverse("reservas:clientas_buscar")}"',
+            failure,
+        )
+        self.assertIn('hx-target="#client-search-results"', failure)
+        self.assertIn("+ Crear nueva clienta", failure)
+        self.assertIn(f'hx-get="{reverse("reservas:clienta_nueva")}"', failure)
+        self.assertIn("htmx.process", html)
+        self.assertNotIn("No hay clientas que coincidan.", failure)
 
     def test_select_replaces_the_picker_with_that_client(self):
         response = self.client.get(

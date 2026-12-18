@@ -34,3 +34,48 @@
   </div>
   {% include "reservations/partials/client_modal.html" %}
 {% endblock %}
+
+{% block extra_js %}
+  <script>
+    (function () {
+      function requestPath(event) {
+        var detail = event.detail || {};
+        var info = detail.pathInfo || {};
+        return info.requestPath || detail.path || "";
+      }
+
+      function showClientSearchFailure() {
+        var results = document.getElementById("client-search-results");
+        var template = document.getElementById("client-search-failure");
+        if (!results || !template) {
+          return;
+        }
+        results.replaceChildren(template.content.cloneNode(true));
+        if (window.htmx) {
+          window.htmx.process(results);
+        }
+      }
+
+      document.body.addEventListener("htmx:afterRequest", function (event) {
+        var path = requestPath(event);
+        var xhr = event.detail && event.detail.xhr;
+        if (path.indexOf("clientas/buscar") === -1) {
+          return;
+        }
+        if (xhr && xhr.status >= 400) {
+          showClientSearchFailure();
+        }
+      });
+
+      function onLookupTransportError(event) {
+        var path = requestPath(event);
+        if (path.indexOf("clientas/buscar") !== -1) {
+          showClientSearchFailure();
+        }
+      }
+
+      document.body.addEventListener("htmx:sendError", onLookupTransportError);
+      document.body.addEventListener("htmx:timeout", onLookupTransportError);
+    })();
+  </script>
+{% endblock %}
