@@ -749,6 +749,206 @@ class PendienteListTests(TestCase):
             {"estado": ["contactada"], "page": ["2"], "page_size": ["10"]},
         )
 
+    def test_deleting_the_latest_attention_deletes_its_contacto(self):
+        client = self.make_client("Ana", "Borrada", phone="0981111222")
+        older = self.make_attention(client, 50, 9)
+        latest = self.make_attention(client, 40, 10)
+        self._post("marcar", client.pk, at=MARKED_AT)
+        contacto = Contacto.objects.get()
+        self.assertEqual(contacto.performed_service, latest)
+
+        response = self.client.post(reverse("atenciones:eliminar", kwargs={"pk": latest.pk}))
+
+        self.assertRedirects(response, f"{reverse('atenciones:lista')}?page_size=10")
+        self.assertFalse(Contacto.objects.filter(pk=contacto.pk).exists())
+        self.assertTrue(PerformedService.objects.filter(pk=older.pk).exists())
+        self.assertEqual(
+            table_rows(self.open_list().content),
+            ["Borrada, Ana 0981111222 WhatsApp 26/4/2026 Marcar contactada"],
+        )
+        self.assertNotContains(self.open_list(estado="contactada"), "Borrada, Ana")
+
+    def test_a_past_reopened_reserva_leaves_the_older_attention_as_pendiente(self):
+        client = self.make_client("Ana", "Anterior", phone="0981111222")
+        self.make_attention(client, 50, 9)
+        latest = self.make_attention(client, 40, 10)
+        reservation = self._mark_attended(client, latest)
+        self._post("marcar", client.pk, at=MARKED_AT)
+
+        response = self.client.post(reverse("atenciones:eliminar", kwargs={"pk": latest.pk}))
+        reservation.refresh_from_db()
+
+        self.assertRedirects(response, f"{reverse('atenciones:lista')}?page_size=10")
+        self.assertFalse(Contacto.objects.exists())
+        self.assertEqual(reservation.status, StatusChoices.CONFIRMED)
+        self.assertIsNone(reservation.attended_at)
+        self.assertEqual(
+            table_rows(self.open_list().content),
+            ["Anterior, Ana 0981111222 WhatsApp 26/4/2026 Marcar contactada"],
+        )
+        self.assertNotContains(self.open_list(estado="contactada"), "Anterior, Ana")
+
+    def test_a_contacto_already_on_the_older_attention_shows_her_as_contactada(self):
+        client = self.make_client("Ana", "Previa", phone="0981111222")
+        older = self.make_attention(client, 50, 9)
+        self._post("marcar", client.pk, at=MARKED_AT)
+        latest = self.make_attention(client, 40, 10)
+        reservation = self._mark_attended(client, latest)
+
+        response = self.client.post(reverse("atenciones:eliminar", kwargs={"pk": latest.pk}))
+        reservation.refresh_from_db()
+
+        self.assertRedirects(response, f"{reverse('atenciones:lista')}?page_size=10")
+        self.assertEqual(reservation.status, StatusChoices.CONFIRMED)
+        contacto = Contacto.objects.get()
+        self.assertEqual(contacto.performed_service, older)
+        self.assertEqual(contacto.user, self.user)
+        self.assertEqual(contacto.contacted_at, MARKED_AT)
+        self.assertEqual(table_rows(self.open_list().content), [])
+        self.assertEqual(
+            table_rows(self.open_list(estado="contactada").content),
+            ["Previa, Ana 0981111222 26/4/2026 15/6/2026 15:30 seguimiento Quitar contacto"],
+        )
+
+    def test_deleting_her_only_attention_takes_her_off_the_list(self):
+        client = self.make_client("Ana", "Unica", phone="0981111222")
+        only = self.make_attention(client, 40, 10)
+        self._post("marcar", client.pk, at=MARKED_AT)
+
+        response = self.client.post(reverse("atenciones:eliminar", kwargs={"pk": only.pk}))
+
+        self.assertRedirects(response, f"{reverse('atenciones:lista')}?page_size=10")
+        self.assertFalse(PerformedService.objects.exists())
+        self.assertFalse(Contacto.objects.exists())
+        for estado in ("pendiente", "contactada"):
+            page = self.open_list(estado=estado)
+            self.assertNotContains(page, "Unica, Ana")
+        self.assertContains(self.open_list(), "Sin pendientes")
+        self.assertContains(self.open_list(estado="contactada"), "Sin contactadas")
+
+    def test_a_reopened_reserva_today_or_later_takes_her_off_the_list(self):
+        booked_today = self.make_client("Ana", "Hoy")
+        booked_later = self.make_client("Beatriz", "Despues")
+        self.make_attention(booked_today, 50, 9)
+        self.make_attention(booked_later, 50, 10)
+        today_attention = self.make_attention(booked_today, 0, 11)
+        later_attention = PerformedService.objects.create(
+            client=booked_later,
+            professional=self.professional,
+            performed_at=(TODAY + timedelta(days=3)).replace(
+                hour=9, minute=0, second=0, microsecond=0
+            ),
+        )
+        today_reservation = self._mark_attended(booked_today, today_attention)
+        later_reservation = self._mark_attended(booked_later, later_attention)
+
+        for attention in (today_attention, later_attention):
+            response = self.client.post(
+                reverse("atenciones:eliminar", kwargs={"pk": attention.pk})
+            )
+            self.assertRedirects(response, f"{reverse('atenciones:lista')}?page_size=10")
+
+        today_reservation.refresh_from_db()
+        later_reservation.refresh_from_db()
+        self.assertEqual(today_reservation.status, StatusChoices.CONFIRMED)
+        self.assertEqual(later_reservation.status, StatusChoices.CONFIRMED)
+        self.assertIsNone(today_reservation.attended_at)
+        self.assertIsNone(later_reservation.attended_at)
+        self.assertEqual(PerformedService.objects.count(), 2)
+        pendientes = self.open_list()
+        contactadas = self.open_list(estado="contactada")
+        self.assertNotContains(pendientes, "Hoy, Ana")
+        self.assertNotContains(pendientes, "Despues, Beatriz")
+        self.assertNotContains(contactadas, "Hoy, Ana")
+        self.assertNotContains(contactadas, "Despues, Beatriz")
+
+    def test_moving_the_fecha_inside_the_plazo_keeps_the_contacto(self):
+        service = Service.objects.create(code="GEL-CICLO", name="Gel", price_gs=70000)
+        client = self.make_client("Ana", "Fecha", phone="0981111222")
+        attention = self._with_service(self.make_attention(client, 40, 10), service)
+        self._post("marcar", client.pk, at=MARKED_AT)
+
+        moved = self._set_fecha(attention, 10, 10)
+
+        self.assertRedirects(moved, reverse("atenciones:detalle", kwargs={"pk": attention.pk}))
+        contacto = Contacto.objects.get()
+        self.assertEqual(contacto.performed_service, attention)
+        self.assertEqual(contacto.user, self.user)
+        self.assertEqual(contacto.contacted_at, MARKED_AT)
+        self.assertNotContains(self.open_list(), "Fecha, Ana")
+        self.assertNotContains(self.open_list(estado="contactada"), "Fecha, Ana")
+
+        restored = self._set_fecha(attention, 30, 10)
+
+        self.assertRedirects(restored, reverse("atenciones:detalle", kwargs={"pk": attention.pk}))
+        contacto.refresh_from_db()
+        self.assertEqual(contacto.performed_service, attention)
+        self.assertEqual(contacto.contacted_at, MARKED_AT)
+        self.assertEqual(table_rows(self.open_list().content), [])
+        self.assertEqual(
+            table_rows(self.open_list(estado="contactada").content),
+            ["Fecha, Ana 0981111222 16/5/2026 15/6/2026 15:30 seguimiento Quitar contacto"],
+        )
+
+    def test_a_new_attention_starts_a_ciclo_the_previous_contacto_does_not_close(self):
+        service = Service.objects.create(code="GEL-NUEVA", name="Gel", price_gs=70000)
+        client = self.make_client("Ana", "Nueva", phone="0981111222")
+        previous = self._with_service(self.make_attention(client, 40, 10), service)
+        self._post("marcar", client.pk, at=MARKED_AT)
+
+        created = self.client.post(
+            reverse("atenciones:nueva"),
+            self._attention_fields(client, local_at(0, 11), service),
+        )
+        latest = PerformedService.objects.exclude(pk=previous.pk).get()
+
+        self.assertRedirects(created, reverse("atenciones:detalle", kwargs={"pk": latest.pk}))
+        self.assertEqual(Contacto.objects.get().performed_service, previous)
+        self.assertNotContains(self.open_list(), "Nueva, Ana")
+        self.assertNotContains(self.open_list(estado="contactada"), "Nueva, Ana")
+
+        outside_the_plazo = self._set_fecha(latest, 30, 11)
+
+        self.assertRedirects(
+            outside_the_plazo, reverse("atenciones:detalle", kwargs={"pk": latest.pk})
+        )
+        self.assertEqual(Contacto.objects.get().performed_service, previous)
+        self.assertEqual(Contacto.objects.get().contacted_at, MARKED_AT)
+        self.assertEqual(
+            table_rows(self.open_list().content),
+            ["Nueva, Ana 0981111222 WhatsApp 16/5/2026 Marcar contactada"],
+        )
+        self.assertNotContains(self.open_list(estado="contactada"), "Nueva, Ana")
+
+    def test_removing_consentimiento_or_marking_her_inactiva_and_restoring_both(self):
+        client = self.make_client("Ana", "Pausa", phone="0981111222")
+        attention = self.make_attention(client, 40, 10)
+        self._post("marcar", client.pk, at=MARKED_AT)
+
+        without_consent = self._save_client(client, active=True, consent=False)
+        self.assertRedirects(
+            without_consent, reverse("clientes:detalle", kwargs={"pk": client.pk})
+        )
+        self._assert_off_both_lists("Pausa, Ana")
+
+        restored_consent = self._save_client(client, active=True, consent=True)
+        self.assertRedirects(
+            restored_consent, reverse("clientes:detalle", kwargs={"pk": client.pk})
+        )
+        self._assert_contactada("Pausa, Ana", attention)
+
+        inactive = self._save_client(client, active=False, consent=True)
+        self.assertRedirects(inactive, reverse("clientes:detalle", kwargs={"pk": client.pk}))
+        self._assert_off_both_lists("Pausa, Ana")
+
+        withdrawn = self._save_client(client, active=False, consent=False)
+        self.assertRedirects(withdrawn, reverse("clientes:detalle", kwargs={"pk": client.pk}))
+        self._assert_off_both_lists("Pausa, Ana")
+
+        restored = self._save_client(client, active=True, consent=True)
+        self.assertRedirects(restored, reverse("clientes:detalle", kwargs={"pk": client.pk}))
+        self._assert_contactada("Pausa, Ana", attention)
+
     def test_deleting_a_staff_user_named_on_a_contacto_is_refused(self):
         client = self.make_client("Ana", "Marcada", phone="0981111222")
         self.make_attention(client, 40, 10)
@@ -770,6 +970,75 @@ class PendienteListTests(TestCase):
                 reverse(f"seguimiento:{action}", kwargs={"pk": pk}),
                 data,
             )
+
+    def _save_client(self, client, *, active, consent):
+        data = {
+            "first_name": client.first_name,
+            "last_name": client.last_name,
+            "phone": client.phone,
+        }
+        if active:
+            data["is_active"] = "on"
+        if consent:
+            data["marketing_consent"] = "on"
+        return self.client.post(reverse("clientes:editar", kwargs={"pk": client.pk}), data)
+
+    def _assert_off_both_lists(self, name):
+        self.assertNotContains(self.open_list(), name)
+        self.assertNotContains(self.open_list(estado="contactada"), name)
+
+    def _assert_contactada(self, name, attention):
+        contacto = Contacto.objects.get()
+        self.assertEqual(contacto.performed_service, attention)
+        self.assertEqual(contacto.user, self.user)
+        self.assertEqual(contacto.contacted_at, MARKED_AT)
+        self.assertEqual(table_rows(self.open_list().content), [])
+        self.assertEqual(
+            table_rows(self.open_list(estado="contactada").content),
+            [f"{name} 0981111222 6/5/2026 15/6/2026 15:30 seguimiento Quitar contacto"],
+        )
+
+    def _attention_fields(self, client, performed_at, service, item=None):
+        return {
+            "reservation": "",
+            "client": str(client.pk),
+            "professional": str(self.professional.pk),
+            "performed_at": performed_at.strftime("%Y-%m-%dT%H:%M"),
+            "notes": "",
+            "additional_charge_gs": "0",
+            "additional_charge_description": "",
+            "items-TOTAL_FORMS": "1",
+            "items-INITIAL_FORMS": "1" if item else "0",
+            "items-MIN_NUM_FORMS": "0",
+            "items-MAX_NUM_FORMS": "30",
+            "items-0-id": str(item.pk) if item else "",
+            "items-0-service": str(item.service_id if item else service.pk),
+            "items-0-unit_price_gs": str(item.unit_price_gs if item else service.price_gs),
+            "items-0-quantity": str(item.quantity if item else 1),
+        }
+
+    def _set_fecha(self, attention, days_ago, hour):
+        item = attention.items.get()
+        return self.client.post(
+            reverse("atenciones:editar", kwargs={"pk": attention.pk}),
+            self._attention_fields(
+                attention.client,
+                local_at(days_ago, hour),
+                item.service,
+                item,
+            ),
+        )
+
+    def _mark_attended(self, client, attention):
+        reservation = Reservation.objects.create(
+            client=client,
+            scheduled_at=attention.performed_at,
+            status=StatusChoices.ATTENDED,
+            attended_at=attention.performed_at,
+        )
+        attention.reservation = reservation
+        attention.save(update_fields=["reservation", "updated_at"])
+        return reservation
 
     def make_reservation(self, client, days_from_today, hour, status=StatusChoices.CONFIRMED):
         when = (TODAY + timedelta(days=days_from_today)).replace(
