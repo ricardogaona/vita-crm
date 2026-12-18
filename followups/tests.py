@@ -82,16 +82,41 @@ def local_at(days_ago, hour, minute=0):
     return moment.replace(hour=hour, minute=minute, second=0, microsecond=0)
 
 
-def table_rows(content):
+def table_body(content):
     html = content.decode()
     body = re.search(r"<tbody>(.*?)</tbody>", html, flags=re.DOTALL)
     if body is None:
-        return []
-    rows = []
-    for row in re.findall(r"<tr>(.*?)</tr>", body.group(1), flags=re.DOTALL):
-        text = " ".join(re.sub(r"<[^>]+>", " ", row).split())
-        rows.append(text)
-    return rows
+        return ""
+    return body.group(1)
+
+
+def table_row_html(content):
+    return re.findall(r"<tr>(.*?)</tr>", table_body(content), flags=re.DOTALL)
+
+
+def row_text(row):
+    return " ".join(re.sub(r"<[^>]+>", " ", row).split())
+
+
+def table_rows(content):
+    return [row_text(row) for row in table_row_html(content)]
+
+
+def whatsapp_href(content, apellido):
+    for row in table_row_html(content):
+        if apellido not in row_text(row):
+            continue
+        match = re.search(r'href="(https://wa\.me/[^"]*)"', row)
+        if match is None:
+            raise AssertionError(f"no WhatsApp link for {apellido}")
+        return match.group(1)
+    raise AssertionError(f"no row for {apellido}")
+
+
+ANA_MESSAGE = (
+    "Hola Ana, te escribimos de Vita. Hace un tiempo que no nos visitás "
+    "y nos encantaría verte de nuevo. Cuando puedas, te reservamos un turno."
+)
 
 
 class PendienteListTests(TestCase):
@@ -142,9 +167,9 @@ class PendienteListTests(TestCase):
         self.assertEqual(
             rows,
             [
-                "Manana, Ana 0981000001 16/5/2026",
-                "Noche, Beatriz 0981000002 16/5/2026",
-                "Tarde, Carla 0981000003 16/5/2026",
+                "Manana, Ana 0981000001 WhatsApp 16/5/2026",
+                "Noche, Beatriz 0981000002 WhatsApp 16/5/2026",
+                "Tarde, Carla 0981000003 WhatsApp 16/5/2026",
             ],
         )
 
@@ -183,6 +208,86 @@ class PendienteListTests(TestCase):
             ["SinNumero, Ana — 16/5/2026"],
         )
 
+    def test_three_writings_of_the_same_number_open_whatsapp_with_anas_message(self):
+        international = self.make_client("Ana", "Internacional", phone="+595 981 123 456")
+        local = self.make_client("Ana", "Local", phone="0981 123 456")
+        short = self.make_client("Ana", "Corto", phone="981123456")
+        self.make_attention(international, 40, 10)
+        self.make_attention(local, 40, 11)
+        self.make_attention(short, 40, 12)
+
+        response = self.open_list()
+
+        for apellido in ("Corto", "Internacional", "Local"):
+            href = whatsapp_href(response.content, apellido)
+            parts = urlsplit(href)
+            self.assertEqual(f"{parts.scheme}://{parts.netloc}{parts.path}", "https://wa.me/595981123456")
+            self.assertNotIn(" ", parts.query)
+            self.assertEqual(parse_qs(parts.query)["text"], [ANA_MESSAGE])
+
+    def test_the_message_keeps_maria_and_leaves_out_apellido_servicio_and_days(self):
+        client = self.make_client("María", "González", phone="0981 123 456")
+        gel = Service.objects.create(
+            code="GEL-WA",
+            name="Gel",
+            category=CategoryChoices.GEL,
+            price_gs=70000,
+        )
+        self._with_service(self.make_attention(client, 30, 10), gel)
+
+        href = whatsapp_href(self.open_list().content, "González")
+        query = urlsplit(href).query
+        message = parse_qs(query)["text"][0]
+
+        self.assertNotIn(" ", query)
+        self.assertIn("Mar%C3%ADa", query)
+        self.assertEqual(
+            message,
+            "Hola María, te escribimos de Vita. Hace un tiempo que no nos visitás "
+            "y nos encantaría verte de nuevo. Cuando puedas, te reservamos un turno.",
+        )
+        self.assertNotIn("González", message)
+        self.assertNotIn("Gel", message)
+        self.assertNotIn("30", message)
+
+    def test_a_short_or_empty_phone_stays_listed_without_whatsapp(self):
+        short = self.make_client("Ana", "Corta", phone="12345")
+        empty = self.make_client("Beatriz", "Vacia", phone="")
+        self.make_attention(short, 40, 10)
+        self.make_attention(empty, 40, 11)
+
+        response = self.open_list()
+
+        self.assertEqual(
+            table_rows(response.content),
+            [
+                "Corta, Ana 12345 6/5/2026",
+                "Vacia, Beatriz — 6/5/2026",
+            ],
+        )
+        self.assertNotContains(response, "WhatsApp")
+        self.assertNotContains(response, "wa.me")
+
+    def test_opening_whatsapp_leaves_her_pendiente(self):
+        client = self.make_client("Ana", "Pendiente", phone="+595 981 123 456")
+        self.make_attention(client, 40, 10)
+
+        response = self.open_list()
+        row = next(
+            item
+            for item in table_row_html(response.content)
+            if "Pendiente, Ana" in row_text(item)
+        )
+
+        self.assertIn("<a ", row)
+        self.assertNotIn("<form", row)
+        self.assertNotIn("<button", row)
+        self.assertIn('href="https://wa.me/595981123456?', row)
+        self.assertEqual(
+            table_rows(self.open_list().content),
+            ["Pendiente, Ana +595 981 123 456 WhatsApp 6/5/2026"],
+        )
+
     def test_a_confirmed_reservation_today_or_later_removes_her(self):
         morning = self.make_client("Ana", "HoyTemprano")
         night = self.make_client("Beatriz", "HoyTarde")
@@ -215,7 +320,7 @@ class PendienteListTests(TestCase):
 
         self.assertEqual(
             table_rows(self.open_list().content),
-            ["Atrasada, Ana 0981222333 6/5/2026"],
+            ["Atrasada, Ana 0981222333 WhatsApp 6/5/2026"],
         )
 
     def test_a_cancelled_absent_or_attended_reservation_leaves_her_on_the_list(self):
@@ -232,9 +337,9 @@ class PendienteListTests(TestCase):
         self.assertEqual(
             table_rows(self.open_list().content),
             [
-                "Atendida, Carla 0981000003 6/5/2026",
-                "Ausente, Beatriz 0981000002 6/5/2026",
-                "Cancelada, Ana 0981000001 6/5/2026",
+                "Atendida, Carla 0981000003 WhatsApp 6/5/2026",
+                "Ausente, Beatriz 0981000002 WhatsApp 6/5/2026",
+                "Cancelada, Ana 0981000001 WhatsApp 6/5/2026",
             ],
         )
 
@@ -258,7 +363,7 @@ class PendienteListTests(TestCase):
 
         self.assertEqual(
             table_rows(self.open_list().content),
-            ["Ciclo, Carla 0981999888 11/5/2026"],
+            ["Ciclo, Carla 0981999888 WhatsApp 11/5/2026"],
         )
 
     def test_the_same_timestamp_shows_her_once(self):
@@ -277,7 +382,7 @@ class PendienteListTests(TestCase):
 
         self.assertEqual(
             table_rows(self.open_list().content),
-            ["Empate, Ana 0981555666 6/5/2026"],
+            ["Empate, Ana 0981555666 WhatsApp 6/5/2026"],
         )
 
     def test_rows_sort_by_local_date_then_apellido_nombre_and_id(self):
@@ -293,10 +398,10 @@ class PendienteListTests(TestCase):
         self.assertEqual(
             table_rows(self.open_list().content),
             [
-                "Perez, Carla 0981000001 6/5/2026",
+                "Perez, Carla 0981000001 WhatsApp 6/5/2026",
                 "Alvarez, Ana 222 16/5/2026",
                 "Alvarez, Ana 111 16/5/2026",
-                "Alvarez, Zoe 0981000009 16/5/2026",
+                "Alvarez, Zoe 0981000009 WhatsApp 16/5/2026",
             ],
         )
 
@@ -311,7 +416,7 @@ class PendienteListTests(TestCase):
 
         self.assertEqual(
             table_rows(response.content),
-            ["Justa, Ana 0981000021 25/5/2026"],
+            ["Justa, Ana 0981000021 WhatsApp 25/5/2026"],
         )
         self.assertNotContains(response, "Pronto, Beatriz")
 
@@ -340,8 +445,8 @@ class PendienteListTests(TestCase):
         self.assertEqual(
             table_rows(response.content),
             [
-                "Acrilico, Beatriz 0981000002 16/5/2026",
-                "Gel, Ana 0981000001 16/5/2026",
+                "Acrilico, Beatriz 0981000002 WhatsApp 16/5/2026",
+                "Gel, Ana 0981000001 WhatsApp 16/5/2026",
             ],
         )
         self.assertNotContains(response, "GelPronto, Carla")
@@ -411,7 +516,7 @@ class PendienteListTests(TestCase):
         self.assertNotContains(first, "Lista10, Ana")
         self.assertEqual(
             table_rows(second.content),
-            ["Lista10, Ana 0981000010 6/5/2026"],
+            ["Lista10, Ana 0981000010 WhatsApp 6/5/2026"],
         )
         self.assertContains(second, "Anterior")
         self.assertContains(second, "Siguiente")

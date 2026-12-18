@@ -18,7 +18,12 @@
             {% for client in page_obj %}
               <tr>
                 <td>{{ client.last_name }}, {{ client.first_name }}</td>
-                <td>{{ client.phone|default:"—" }}</td>
+                <td>
+                  {{ client.phone|default:"—" }}
+                  {% if client.whatsapp_url %}
+                    <a class="btn btn-sm ms-2" href="{{ client.whatsapp_url }}">WhatsApp</a>
+                  {% endif %}
+                </td>
                 <td>{{ client.latest_on|date:"j/n/Y" }}</td>
               </tr>
             {% endfor %}
