@@ -18,6 +18,7 @@ LIST_PATHS = (
     "clientes:lista",
     "reservas:lista",
     "atenciones:lista",
+    "seguimiento:lista",
     "profesionales:lista",
     "servicios:lista",
 )

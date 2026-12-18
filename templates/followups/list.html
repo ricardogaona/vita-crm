@@ -1,0 +1,38 @@
+{% extends "layouts/dashboard.html" %}
+
+{% block title %}Seguimiento · Vita CRM{% endblock %}
+
+{% block dashboard_content %}
+  <div class="card">
+    {% if page_obj.object_list %}
+      <div class="table-responsive">
+        <table class="table table-vcenter card-table">
+          <thead>
+            <tr>
+              <th scope="col">Clienta</th>
+              <th scope="col">Teléfono</th>
+              <th scope="col">Fecha</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for client in page_obj %}
+              <tr>
+                <td>{{ client.last_name }}, {{ client.first_name }}</td>
+                <td>{{ client.phone|default:"—" }}</td>
+                <td>{{ client.latest_on|date:"j/n/Y" }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <div class="card-footer d-flex align-items-center justify-content-center gap-3">
+        {% include "components/page_size.html" %}
+        {% include "components/pagination.html" %}
+      </div>
+    {% else %}
+      <div class="card-body">
+        {% include "components/empty_state.html" with title="Sin pendientes" message="No hay clientas pendientes de seguimiento." icon="ti-message" %}
+      </div>
+    {% endif %}
+  </div>
+{% endblock %}

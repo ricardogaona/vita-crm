@@ -43,6 +43,7 @@ INSTALLED_APPS = [
     "professionals",
     "services",
     "performed_services",
+    "followups",
     "dashboard",
     "ui",
 ]
@@ -104,6 +105,9 @@ TIME_ZONE = "America/Argentina/Buenos_Aires"
 USE_I18N = True
 
 USE_TZ = True
+
+_follow_up_days = os.environ.get("FOLLOW_UP_DAYS", "").strip()
+FOLLOW_UP_DAYS = int(_follow_up_days) if _follow_up_days else 30
 
 STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
