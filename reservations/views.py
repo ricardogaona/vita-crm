@@ -1,7 +1,6 @@
 from datetime import datetime
 
 from django.contrib import messages
-from django.core.paginator import Paginator
 from django.db import transaction
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -10,11 +9,11 @@ from django.views.decorators.vary import vary_on_headers
 
 from clients.forms import ClientForm
 from clients.models import Client
+from ui.lists import default_list_url, paginate
 
 from .forms import ReservationForm
 from .models import Reservation, StatusChoices
 
-PAGE_SIZE = 25
 SEARCH_LIMIT = 20
 
 
@@ -76,7 +75,9 @@ def reservation_list(request):
         .by_status(status)
         .on_date(scheduled_on)
     )
-    page_obj = Paginator(reservations, PAGE_SIZE).get_page(request.GET.get("page"))
+    page_obj, response = paginate(request, reservations)
+    if response is not None:
+        return response
     context = _page(
         "Reservas",
         "Listado de reservas.",
@@ -108,7 +109,7 @@ def reservation_create(request):
         "Nueva reserva",
         "Elegí la clienta, la fecha y el estado.",
         [
-            {"label": "Reservas", "url": reverse("reservas:lista")},
+            {"label": "Reservas", "url": default_list_url("reservas:lista")},
             {"label": "Nueva"},
         ],
     )
@@ -117,7 +118,7 @@ def reservation_create(request):
             "form": form,
             "selected_client": selected,
             "client_value": client_value,
-            "cancel_url": reverse("reservas:lista"),
+            "cancel_url": default_list_url("reservas:lista"),
         }
     )
     return render(request, "reservations/form.html", context)
@@ -133,7 +134,7 @@ def reservation_detail(request, pk):
         str(reservation),
         "Datos de la reserva.",
         [
-            {"label": "Reservas", "url": reverse("reservas:lista")},
+            {"label": "Reservas", "url": default_list_url("reservas:lista")},
             {"label": str(reservation)},
         ],
     )
@@ -184,7 +185,7 @@ def reservation_edit(request, pk):
         f"Editar {reservation}",
         "Los cambios quedan en la reserva.",
         [
-            {"label": "Reservas", "url": reverse("reservas:lista")},
+            {"label": "Reservas", "url": default_list_url("reservas:lista")},
             {
                 "label": str(reservation),
                 "url": reverse("reservas:detalle", kwargs={"pk": reservation.pk}),
@@ -216,7 +217,7 @@ def reservation_delete(request, pk):
     name = str(reservation.client)
     reservation.delete()
     messages.success(request, f"Se eliminó la reserva de {name}.")
-    return redirect("reservas:lista")
+    return redirect(default_list_url("reservas:lista"))
 
 
 @vary_on_headers("HX-Request")

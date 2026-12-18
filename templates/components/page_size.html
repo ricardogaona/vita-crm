@@ -1,0 +1,17 @@
+{% if page_obj and page_obj.object_list %}
+  <form method="get" action="{{ request.path }}" aria-label="Mostrar" class="d-flex align-items-center gap-2 mb-0">
+    {% for key, values in request.GET.lists %}
+      {% if key != "page" and key != "page_size" %}
+        {% for value in values %}
+          <input type="hidden" name="{{ key }}" value="{{ value }}">
+        {% endfor %}
+      {% endif %}
+    {% endfor %}
+    <label class="mb-0" for="mostrar-filas">Mostrar</label>
+    <select id="mostrar-filas" name="page_size" class="form-select w-auto">
+      <option value="10"{% if page_obj.paginator.per_page == 10 %} selected{% endif %}>10</option>
+      <option value="15"{% if page_obj.paginator.per_page == 15 %} selected{% endif %}>15</option>
+      <option value="20"{% if page_obj.paginator.per_page == 20 %} selected{% endif %}>20</option>
+    </select>
+  </form>
+{% endif %}

@@ -8,6 +8,8 @@ from django.db.models.deletion import ProtectedError
 from django.test import TestCase
 from django.urls import Resolver404, resolve, reverse
 
+from clients.tests import form_html, input_values, option_values, selected_options
+
 from .admin import DEACTIVATE_INSTEAD, ServiceAdmin
 from .models import (
     COST_MESSAGE,
@@ -328,7 +330,7 @@ class ServiceViewTests(TestCase):
         self.assertIn("next=/servicios/", response.url)
 
     def test_list_has_no_create_action(self):
-        response = self.client.get(reverse("servicios:lista"))
+        response = self.client.get(reverse("servicios:lista"), follow=True)
 
         self.assertNotContains(response, "Nuevo servicio")
         self.assertNotContains(response, "Editar")
@@ -364,14 +366,18 @@ class ServiceViewTests(TestCase):
             is_active=False,
         )
 
-        found = self.client.get(reverse("servicios:lista"), {"q": "Esmaltado"})
+        found = self.client.get(reverse("servicios:lista"), {"q": "Esmaltado"}, follow=True)
         self.assertContains(found, "GEL-001")
         self.assertContains(found, "Activo")
         self.assertContains(found, "Gel")
         self.assertContains(found, "Gs. 150.000")
         self.assertNotContains(found, "ACR-001")
 
-        inactive = self.client.get(reverse("servicios:lista"), {"estado": "inactivos"})
+        inactive = self.client.get(
+            reverse("servicios:lista"),
+            {"estado": "inactivos"},
+            follow=True,
+        )
         self.assertContains(inactive, "Inactivo")
         self.assertContains(inactive, "ACR-001")
         self.assertNotContains(inactive, "GEL-001")
@@ -379,6 +385,7 @@ class ServiceViewTests(TestCase):
         by_category = self.client.get(
             reverse("servicios:lista"),
             {"categoria": CategoryChoices.ACRYLIC},
+            follow=True,
         )
         self.assertContains(by_category, "ACR-001")
         self.assertNotContains(by_category, "GEL-001")
@@ -394,8 +401,10 @@ class ServiceViewTests(TestCase):
         page = self.client.get(
             reverse("servicios:lista"),
             {"q": "Lista", "categoria": CategoryChoices.GEL, "estado": "activos", "page": 2},
+            follow=True,
         )
         self.assertEqual(page.context["page_obj"].number, 2)
+        self.assertEqual(page.context["page_obj"].paginator.per_page, 10)
         self.assertContains(page, "q=Lista")
         self.assertContains(page, "categoria=gel")
         self.assertContains(page, "estado=activos")
@@ -413,8 +422,41 @@ class ServiceViewTests(TestCase):
         self.assertContains(response, "—")
         self.assertContains(response, "Creado")
         self.assertContains(response, "Actualizado")
-        self.assertContains(response, reverse("servicios:lista"))
+        self.assertContains(
+            response,
+            f'href="{reverse("servicios:lista")}?page_size=10">Servicios</a>',
+        )
         self.assertNotContains(response, " min")
         self.assertNotContains(response, "Editar")
         self.assertNotContains(response, "Eliminar")
         self.assertNotContains(response, "Nuevo")
+
+    def test_page_size_keeps_the_filters_and_drops_the_page(self):
+        make_service(code="gel-010", name="Lista especial", category=CategoryChoices.GEL)
+
+        response = self.client.get(
+            reverse("servicios:lista"),
+            {
+                "q": "Lista",
+                "categoria": CategoryChoices.GEL,
+                "estado": "activos",
+                "page": "2",
+                "page_size": "20",
+            },
+        )
+        mostrar = form_html(response.content, 'aria-label="Mostrar"')
+        search = form_html(response.content, 'role="search"')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            input_values(mostrar),
+            {"q": ["Lista"], "categoria": ["gel"], "estado": ["activos"]},
+        )
+        self.assertEqual(option_values(mostrar), ["10", "15", "20"])
+        self.assertEqual(selected_options(mostrar), ["20"])
+        self.assertNotIn("page", input_values(mostrar))
+        self.assertEqual(input_values(search)["page_size"], ["20"])
+        self.assertEqual(input_values(search)["q"], ["Lista"])
+        self.assertIn('value="gel" selected', search)
+        self.assertIn('value="activos" selected', search)
+        self.assertNotIn("page", input_values(search))

@@ -1,11 +1,9 @@
-from django.core.paginator import Paginator
 from django.shortcuts import get_object_or_404, render
-from django.urls import reverse
 from django.views.decorators.http import require_http_methods
 
-from .models import CategoryChoices, Service
+from ui.lists import default_list_url, paginate
 
-PAGE_SIZE = 25
+from .models import CategoryChoices, Service
 
 
 def _page(title, description, breadcrumbs):
@@ -28,7 +26,9 @@ def service_list(request):
     if status not in {"activos", "inactivos"}:
         status = ""
     services = Service.objects.search(query).by_category(category).by_status(status)
-    page_obj = Paginator(services, PAGE_SIZE).get_page(request.GET.get("page"))
+    page_obj, response = paginate(request, services)
+    if response is not None:
+        return response
     context = _page(
         "Servicios",
         "Listado de servicios.",
@@ -53,7 +53,7 @@ def service_detail(request, pk):
         str(service),
         "Datos del servicio.",
         [
-            {"label": "Servicios", "url": reverse("servicios:lista")},
+            {"label": "Servicios", "url": default_list_url("servicios:lista")},
             {"label": str(service)},
         ],
     )

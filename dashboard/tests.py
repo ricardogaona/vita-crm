@@ -399,7 +399,10 @@ class DashboardViewTests(TestCase):
         self.assertContains(response, "—")
         self.assertContains(response, "Sin datos para el período seleccionado")
         self.assertContains(response, "No se registraron atenciones en este período")
-        self.assertContains(response, reverse("atenciones:lista"))
+        self.assertContains(
+            response,
+            f'<a href="{reverse("atenciones:lista")}?page_size=10">Ver todas</a>',
+        )
         self.assertContains(response, 'aria-current="page"')
 
     def test_custom_period_filters_performed_services_and_rejects_an_inverted_range(self):

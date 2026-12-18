@@ -1,13 +1,12 @@
 from django.contrib import messages
-from django.core.paginator import Paginator
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_http_methods, require_POST
 
+from ui.lists import default_list_url, paginate
+
 from .forms import ClientForm
 from .models import Client
-
-PAGE_SIZE = 25
 
 
 def _page(title, description, breadcrumbs):
@@ -24,7 +23,9 @@ def _page(title, description, breadcrumbs):
 def client_list(request):
     query = request.GET.get("q", "").strip()
     clients = Client.objects.search(query)
-    page_obj = Paginator(clients, PAGE_SIZE).get_page(request.GET.get("page"))
+    page_obj, response = paginate(request, clients)
+    if response is not None:
+        return response
     context = _page(
         "Clientas",
         "Listado de clientas.",
@@ -45,11 +46,11 @@ def client_create(request):
         "Nueva clienta",
         "Nombre y apellido alcanzan para el alta.",
         [
-            {"label": "Clientas", "url": reverse("clientes:lista")},
+            {"label": "Clientas", "url": default_list_url("clientes:lista")},
             {"label": "Nueva"},
         ],
     )
-    context.update({"form": form, "cancel_url": reverse("clientes:lista")})
+    context.update({"form": form, "cancel_url": default_list_url("clientes:lista")})
     return render(request, "clients/form.html", context)
 
 
@@ -60,7 +61,7 @@ def client_detail(request, pk):
         str(client),
         "Datos de la clienta.",
         [
-            {"label": "Clientas", "url": reverse("clientes:lista")},
+            {"label": "Clientas", "url": default_list_url("clientes:lista")},
             {"label": str(client)},
         ],
     )
@@ -80,7 +81,7 @@ def client_edit(request, pk):
         f"Editar {client}",
         "Los cambios quedan en la ficha. Desmarcar Activa no borra el historial.",
         [
-            {"label": "Clientas", "url": reverse("clientes:lista")},
+            {"label": "Clientas", "url": default_list_url("clientes:lista")},
             {
                 "label": str(client),
                 "url": reverse("clientes:detalle", kwargs={"pk": client.pk}),
@@ -111,4 +112,4 @@ def client_delete(request, pk):
     name = str(client)
     client.delete()
     messages.success(request, f"Se eliminó a {name}.")
-    return redirect("clientes:lista")
+    return redirect(default_list_url("clientes:lista"))

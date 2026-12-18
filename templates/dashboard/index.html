@@ -1,5 +1,5 @@
 {% extends "layouts/dashboard.html" %}
-{% load money static %}
+{% load lists money static %}
 
 {% block title %}Dashboard · Vita CRM{% endblock %}
 
@@ -146,7 +146,7 @@
           <div class="card-header">
             <h3 class="card-title">Últimas atenciones</h3>
             <div class="card-actions">
-              <a href="{% url 'atenciones:lista' %}">Ver todas</a>
+              <a href="{% list_url 'atenciones:lista' %}">Ver todas</a>
             </div>
           </div>
           {% if recent %}

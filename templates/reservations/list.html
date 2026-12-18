@@ -13,6 +13,7 @@
   <div class="card">
     <div class="card-header">
       <form method="get" action="{% url 'reservas:lista' %}" role="search">
+        <input type="hidden" name="page_size" value="{{ page_obj.paginator.per_page }}">
         <div class="row g-2">
           <div class="col-md">
             <input
@@ -80,7 +81,8 @@
           </tbody>
         </table>
       </div>
-      <div class="card-footer d-flex justify-content-center">
+      <div class="card-footer d-flex align-items-center justify-content-center gap-3">
+        {% include "components/page_size.html" %}
         {% include "components/pagination.html" %}
       </div>
     {% else %}

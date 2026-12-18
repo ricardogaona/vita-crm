@@ -5,6 +5,9 @@
 
    Tooltips and popovers are not delegated. Create each instance once,
    including after htmx:afterSwap. Do not rebind listeners here.
+
+   The Mostrar select submits its own form, so the list reloads at the
+   new page size without a second button.
 */
 (function () {
   "use strict";
@@ -45,6 +48,17 @@
   } else {
     initWidgets(document);
   }
+
+  document.addEventListener("change", function (event) {
+    var select = event.target;
+    if (!select || !select.form || select.getAttribute("name") !== "page_size") {
+      return;
+    }
+    if (select.form.getAttribute("aria-label") !== "Mostrar") {
+      return;
+    }
+    select.form.submit();
+  });
 
   document.addEventListener("htmx:afterSwap", function (event) {
     var detail = event.detail || {};

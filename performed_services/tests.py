@@ -13,6 +13,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from clients.models import Client
+from clients.tests import form_html, input_values, option_values, selected_options
 from professionals.models import Professional
 from reservations.models import Reservation, StatusChoices
 from services.models import Service
@@ -615,17 +616,23 @@ class PerformedServiceViewTests(TestCase):
         by_period = self.client.get(
             reverse("atenciones:lista"),
             {"desde": "2026-03-01", "hasta": "2026-03-31"},
+            follow=True,
         )
         self.assertContains(by_period, "Gomez, Ana")
         self.assertNotContains(by_period, "Diaz, Beatriz")
 
-        by_client = self.client.get(reverse("atenciones:lista"), {"q": "981555"})
+        by_client = self.client.get(
+            reverse("atenciones:lista"),
+            {"q": "981555"},
+            follow=True,
+        )
         self.assertContains(by_client, "Gomez, Ana")
         self.assertNotContains(by_client, "Diaz, Beatriz")
 
         by_professional = self.client.get(
             reverse("atenciones:lista"),
             {"profesional": str(self.other_professional.pk)},
+            follow=True,
         )
         self.assertContains(by_professional, "Diaz, Beatriz")
         self.assertNotContains(by_professional, "Gomez, Ana")
@@ -647,7 +654,7 @@ class PerformedServiceViewTests(TestCase):
             reverse("atenciones:eliminar", kwargs={"pk": attention.pk})
         )
 
-        self.assertRedirects(response, reverse("atenciones:lista"))
+        self.assertRedirects(response, f"{reverse('atenciones:lista')}?page_size=10")
         self.assertFalse(PerformedService.objects.exists())
         self.assertFalse(PerformedServiceItem.objects.exists())
         self.assertTrue(Reservation.objects.filter(pk=self.reservation.pk).exists())
@@ -671,7 +678,7 @@ class PerformedServiceViewTests(TestCase):
         )
         self.reservation.refresh_from_db()
 
-        self.assertRedirects(response, reverse("atenciones:lista"))
+        self.assertRedirects(response, f"{reverse('atenciones:lista')}?page_size=10")
         self.assertFalse(PerformedService.objects.exists())
         self.assertEqual(self.reservation.status, StatusChoices.CONFIRMED)
         self.assertIsNone(self.reservation.attended_at)
@@ -697,7 +704,7 @@ class PerformedServiceViewTests(TestCase):
         )
         self.reservation.refresh_from_db()
 
-        self.assertRedirects(response, reverse("atenciones:lista"))
+        self.assertRedirects(response, f"{reverse('atenciones:lista')}?page_size=10")
         self.assertFalse(PerformedService.objects.exists())
         self.assertEqual(self.reservation.status, StatusChoices.ATTENDED)
         self.assertEqual(
@@ -1193,8 +1200,69 @@ class PerformedServiceViewTests(TestCase):
             email="nora@example.com",
             is_active=False,
         )
-        response = self.client.get(reverse("atenciones:lista"))
+        response = self.client.get(reverse("atenciones:lista"), follow=True)
         self.assertContains(response, str(inactive))
+
+    def test_page_size_keeps_the_filters_and_drops_the_page(self):
+        PerformedService.objects.create(
+            client=self.client_record,
+            professional=self.professional,
+            performed_at=aware(2026, 3, 15, 16, 0),
+        )
+
+        response = self.client.get(
+            reverse("atenciones:lista"),
+            {
+                "q": "Gomez",
+                "profesional": str(self.professional.pk),
+                "desde": "2026-03-01",
+                "hasta": "2026-03-31",
+                "page": "4",
+                "page_size": "15",
+            },
+        )
+        mostrar = form_html(response.content, 'aria-label="Mostrar"')
+        search = form_html(response.content, 'role="search"')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            input_values(mostrar),
+            {
+                "q": ["Gomez"],
+                "profesional": [str(self.professional.pk)],
+                "desde": ["2026-03-01"],
+                "hasta": ["2026-03-31"],
+            },
+        )
+        self.assertEqual(option_values(mostrar), ["10", "15", "20"])
+        self.assertEqual(selected_options(mostrar), ["15"])
+        self.assertNotIn("page", input_values(mostrar))
+        self.assertEqual(input_values(search)["page_size"], ["15"])
+        self.assertEqual(input_values(search)["q"], ["Gomez"])
+        self.assertEqual(input_values(search)["desde"], ["2026-03-01"])
+        self.assertEqual(input_values(search)["hasta"], ["2026-03-31"])
+        self.assertIn(f'value="{self.professional.pk}" selected', search)
+        self.assertNotIn("page", input_values(search))
+
+    def test_opening_and_leaving_an_attention_uses_ten_rows(self):
+        list_href = f'href="{reverse("atenciones:lista")}?page_size=10"'
+        created = self.client.get(reverse("atenciones:nueva"))
+        self.assertContains(created, f"{list_href}>Atenciones</a>")
+        self.assertContains(created, f"{list_href}>Volver</a>")
+
+        attention = PerformedService.objects.create(
+            client=self.client_record,
+            professional=self.professional,
+            performed_at=aware(2026, 3, 15, 16, 0),
+        )
+        detail_url = reverse("atenciones:detalle", kwargs={"pk": attention.pk})
+        detail = self.client.get(detail_url)
+        self.assertContains(detail, f"{list_href}>Atenciones</a>")
+
+        edited = self.client.get(reverse("atenciones:editar", kwargs={"pk": attention.pk}))
+        self.assertContains(edited, f"{list_href}>Atenciones</a>")
+        self.assertContains(edited, f'href="{detail_url}">Volver</a>')
+        self.assertNotContains(edited, f'href="{detail_url}?page_size=')
 
     def test_create_form_searches_for_a_service(self):
         response = self.client.get(reverse("atenciones:nueva"))

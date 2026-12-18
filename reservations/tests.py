@@ -10,6 +10,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from clients.models import Client
+from clients.tests import form_html, input_values, option_values, selected_options
 from performed_services.models import PerformedService
 from professionals.models import Professional
 
@@ -304,19 +305,35 @@ class ReservationViewTests(TestCase):
             status=StatusChoices.CONFIRMED,
         )
 
-        by_client = self.client.get(reverse("reservas:lista"), {"q": "981555"})
+        by_client = self.client.get(
+            reverse("reservas:lista"),
+            {"q": "981555"},
+            follow=True,
+        )
         self.assertContains(by_client, "Gomez, Ana")
         self.assertNotContains(by_client, "Diaz, Beatriz")
 
-        by_document = self.client.get(reverse("reservas:lista"), {"q": "1234567"})
+        by_document = self.client.get(
+            reverse("reservas:lista"),
+            {"q": "1234567"},
+            follow=True,
+        )
         self.assertContains(by_document, "Gomez, Ana")
         self.assertNotContains(by_document, "Diaz, Beatriz")
 
-        by_date = self.client.get(reverse("reservas:lista"), {"fecha": "2026-03-15"})
+        by_date = self.client.get(
+            reverse("reservas:lista"),
+            {"fecha": "2026-03-15"},
+            follow=True,
+        )
         self.assertContains(by_date, "Gomez, Ana")
         self.assertNotContains(by_date, "Diaz, Beatriz")
 
-        by_status = self.client.get(reverse("reservas:lista"), {"estado": StatusChoices.CANCELLED})
+        by_status = self.client.get(
+            reverse("reservas:lista"),
+            {"estado": StatusChoices.CANCELLED},
+            follow=True,
+        )
         self.assertContains(by_status, "Diaz, Beatriz")
         self.assertNotContains(by_status, "Gomez, Ana")
 
@@ -329,10 +346,61 @@ class ReservationViewTests(TestCase):
                 status=StatusChoices.PENDING,
             )
 
-        page = self.client.get(reverse("reservas:lista"), {"q": "Lista", "page": 2})
+        page = self.client.get(
+            reverse("reservas:lista"),
+            {"q": "Lista", "page": 2},
+            follow=True,
+        )
         self.assertEqual(page.context["page_obj"].number, 2)
+        self.assertEqual(page.context["page_obj"].paginator.per_page, 10)
         self.assertContains(page, "q=Lista")
         self.assertContains(page, "page=1")
+
+    def test_page_size_keeps_the_filters_and_drops_the_page(self):
+        self._reservation(status=StatusChoices.CONFIRMED)
+
+        response = self.client.get(
+            reverse("reservas:lista"),
+            {
+                "q": "Gomez",
+                "fecha": "2026-03-15",
+                "estado": StatusChoices.CONFIRMED,
+                "page": "3",
+                "page_size": "20",
+            },
+        )
+        mostrar = form_html(response.content, 'aria-label="Mostrar"')
+        search = form_html(response.content, 'role="search"')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            input_values(mostrar),
+            {"q": ["Gomez"], "fecha": ["2026-03-15"], "estado": ["confirmed"]},
+        )
+        self.assertEqual(option_values(mostrar), ["10", "15", "20"])
+        self.assertEqual(selected_options(mostrar), ["20"])
+        self.assertNotIn("page", input_values(mostrar))
+        self.assertEqual(input_values(search)["page_size"], ["20"])
+        self.assertEqual(input_values(search)["q"], ["Gomez"])
+        self.assertEqual(input_values(search)["fecha"], ["2026-03-15"])
+        self.assertIn('value="confirmed" selected', search)
+        self.assertNotIn("page", input_values(search))
+
+    def test_opening_and_leaving_a_reservation_uses_ten_rows(self):
+        list_href = f'href="{reverse("reservas:lista")}?page_size=10"'
+        created = self.client.get(reverse("reservas:nueva"))
+        self.assertContains(created, f"{list_href}>Reservas</a>")
+        self.assertContains(created, f"{list_href}>Volver</a>")
+
+        reservation = self._reservation()
+        detail_url = reverse("reservas:detalle", kwargs={"pk": reservation.pk})
+        detail = self.client.get(detail_url)
+        self.assertContains(detail, f"{list_href}>Reservas</a>")
+
+        edited = self.client.get(reverse("reservas:editar", kwargs={"pk": reservation.pk}))
+        self.assertContains(edited, f"{list_href}>Reservas</a>")
+        self.assertContains(edited, f'href="{detail_url}">Volver</a>')
+        self.assertNotContains(edited, f'href="{detail_url}?page_size=')
 
     def test_delete_removes_a_reservation_without_performed_services(self):
         reservation = self._reservation()
@@ -340,7 +408,7 @@ class ReservationViewTests(TestCase):
             reverse("reservas:eliminar", kwargs={"pk": reservation.pk})
         )
 
-        self.assertRedirects(response, reverse("reservas:lista"))
+        self.assertRedirects(response, f"{reverse('reservas:lista')}?page_size=10")
         self.assertFalse(Reservation.objects.filter(pk=reservation.pk).exists())
 
     def test_delete_is_blocked_when_there_are_performed_services(self):

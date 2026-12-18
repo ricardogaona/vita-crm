@@ -2,7 +2,6 @@ import re
 from datetime import datetime
 
 from django.contrib import messages
-from django.core.paginator import Paginator
 from django.db import IntegrityError, transaction
 from django.db.models import Count, Q
 from django.http import HttpResponseBadRequest
@@ -16,6 +15,7 @@ from clients.models import Client
 from professionals.models import Professional
 from reservations.models import Reservation, StatusChoices
 from services.models import Service
+from ui.lists import default_list_url, paginate
 
 from .forms import (
     RESERVATION_TAKEN,
@@ -26,7 +26,6 @@ from .forms import (
 from .models import PerformedService
 from .scheduling import attention_day, eligible_reservations, parse_performed_at
 
-PAGE_SIZE = 25
 SEARCH_LIMIT = 20
 PREFIX_RE = re.compile(r"items-\d+")
 
@@ -223,7 +222,9 @@ def performed_service_list(request):
         .between(start, end)
         .order_by("-performed_at", "-pk")
     )
-    page_obj = Paginator(attentions, PAGE_SIZE).get_page(request.GET.get("page"))
+    page_obj, response = paginate(request, attentions)
+    if response is not None:
+        return response
     context = _page(
         "Atenciones",
         "Listado de atenciones.",
@@ -258,11 +259,11 @@ def performed_service_create(request):
         "Nueva atención",
         "Elegí la clienta, la profesional y los servicios.",
         [
-            {"label": "Atenciones", "url": reverse("atenciones:lista")},
+            {"label": "Atenciones", "url": default_list_url("atenciones:lista")},
             {"label": "Nueva"},
         ],
     )
-    context.update(_form_context(form, formset, reverse("atenciones:lista")))
+    context.update(_form_context(form, formset, default_list_url("atenciones:lista")))
     return render(request, "performed_services/form.html", context)
 
 
@@ -281,7 +282,7 @@ def performed_service_detail(request, pk):
         str(attention),
         "Datos de la atención.",
         [
-            {"label": "Atenciones", "url": reverse("atenciones:lista")},
+            {"label": "Atenciones", "url": default_list_url("atenciones:lista")},
             {"label": str(attention)},
         ],
     )
@@ -308,7 +309,7 @@ def performed_service_edit(request, pk):
         f"Editar {attention}",
         "Los cambios quedan en la atención y en sus servicios.",
         [
-            {"label": "Atenciones", "url": reverse("atenciones:lista")},
+            {"label": "Atenciones", "url": default_list_url("atenciones:lista")},
             {
                 "label": str(attention),
                 "url": reverse("atenciones:detalle", kwargs={"pk": attention.pk}),
@@ -340,7 +341,7 @@ def performed_service_delete(request, pk):
         attention.delete()
         _reopen_attended_reservation(reservation, marked_at)
     messages.success(request, f"Se eliminó la atención de {name}.")
-    return redirect("atenciones:lista")
+    return redirect(default_list_url("atenciones:lista"))
 
 
 def _options_for_request(client, performed_raw, attention_raw, reservation_raw, keep):
