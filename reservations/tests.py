@@ -35,7 +35,7 @@ class ReservationModelTests(TestCase):
         reservation.full_clean()
         reservation.save()
 
-        self.assertEqual(reservation.status, StatusChoices.PENDING)
+        self.assertEqual(reservation.status, StatusChoices.CONFIRMED)
         self.assertIsNone(reservation.attended_at)
         self.assertEqual(reservation.notes, "")
         self.assertFalse(reservation.has_performed_services())
@@ -107,7 +107,7 @@ class ReservationViewTests(TestCase):
         values = {
             "client": self.client_record,
             "scheduled_at": aware(2026, 3, 15, 15, 0),
-            "status": StatusChoices.PENDING,
+            "status": StatusChoices.CONFIRMED,
         }
         values.update(kwargs)
         return Reservation.objects.create(**values)
@@ -122,7 +122,7 @@ class ReservationViewTests(TestCase):
     def test_create_requires_client_and_datetime(self):
         response = self.client.post(
             reverse("reservas:nueva"),
-            {"status": StatusChoices.PENDING, "notes": ""},
+            {"status": StatusChoices.CONFIRMED, "notes": ""},
         )
 
         self.assertEqual(response.status_code, 200)
@@ -178,7 +178,7 @@ class ReservationViewTests(TestCase):
         idle_picker = idle_picker.split('<template id="client-search-failure">', 1)[0]
         self.assertNotIn("+ Nueva clienta", idle_picker)
         self.assertNotIn("+ Crear nueva clienta", idle_picker)
-        self.assertEqual(created.context["form"]["status"].value(), StatusChoices.PENDING)
+        self.assertEqual(created.context["form"]["status"].value(), StatusChoices.CONFIRMED)
         self.assertContains(created, 'id="new-client-modal"')
 
         reservation = self._reservation()
@@ -241,7 +241,7 @@ class ReservationViewTests(TestCase):
             "No se puede editar esta reserva porque tiene servicios realizados.",
         )
         self.assertEqual(reservation.notes, "Ventana")
-        self.assertEqual(reservation.status, StatusChoices.PENDING)
+        self.assertEqual(reservation.status, StatusChoices.CONFIRMED)
         self.assertEqual(
             timezone.localtime(reservation.scheduled_at),
             aware(2026, 3, 15, 15, 0),
@@ -295,7 +295,7 @@ class ReservationViewTests(TestCase):
         response = self.client.get(reverse("reservas:detalle", kwargs={"pk": reservation.pk}))
 
         self.assertContains(response, "Gomez, Ana")
-        self.assertContains(response, "Pendiente")
+        self.assertContains(response, "Confirmada")
         self.assertContains(response, "Ventana")
         self.assertContains(response, "Esta reserva todavía no tiene servicios realizados.")
         self.assertContains(response, "Eliminar")
@@ -351,7 +351,7 @@ class ReservationViewTests(TestCase):
             Reservation.objects.create(
                 client=listed,
                 scheduled_at=aware(2026, 4, 1, 9, 0),
-                status=StatusChoices.PENDING,
+                status=StatusChoices.CONFIRMED,
             )
 
         page = self.client.get(

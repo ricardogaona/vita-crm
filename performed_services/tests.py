@@ -561,6 +561,8 @@ class PerformedServiceViewTests(TestCase):
         self.assertFalse(PerformedServiceItem.objects.exists())
 
     def test_editing_items_updates_the_total(self):
+        self.reservation.status = StatusChoices.CANCELLED
+        self.reservation.save(update_fields=["status", "updated_at"])
         attention = PerformedService.objects.create(
             client=self.client_record,
             professional=self.professional,
@@ -659,7 +661,7 @@ class PerformedServiceViewTests(TestCase):
         self.assertFalse(PerformedServiceItem.objects.exists())
         self.assertTrue(Reservation.objects.filter(pk=self.reservation.pk).exists())
         self.reservation.refresh_from_db()
-        self.assertEqual(self.reservation.status, StatusChoices.PENDING)
+        self.assertEqual(self.reservation.status, StatusChoices.CONFIRMED)
         self.assertIsNone(self.reservation.attended_at)
         reservation_page = self.client.get(
             reverse("reservas:detalle", kwargs={"pk": self.reservation.pk})
@@ -1088,7 +1090,7 @@ class PerformedServiceViewTests(TestCase):
         self.assertContains(other_day, "Esa reserva es de otro día.")
         self.assertFalse(PerformedService.objects.exists())
 
-        self.reservation.status = StatusChoices.PENDING
+        self.reservation.status = StatusChoices.CANCELLED
         self.reservation.save(update_fields=["status", "updated_at"])
         pending = self.client.post(reverse("atenciones:nueva"), self._payload())
         self.assertContains(pending, "Esa reserva no está confirmada.")
