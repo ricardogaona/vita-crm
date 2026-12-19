@@ -10,8 +10,9 @@
   <div class="card">
     <div class="card-header">
       <div class="btn-list me-3">
-        <a class="btn btn-sm{% if vista != 'semana' %} active{% endif %}" href="{{ month_url }}"{% if vista != 'semana' %} aria-current="page"{% endif %}>Mes</a>
+        <a class="btn btn-sm{% if vista != 'semana' and vista != 'dia' %} active{% endif %}" href="{{ month_url }}"{% if vista != 'semana' and vista != 'dia' %} aria-current="page"{% endif %}>Mes</a>
         <a class="btn btn-sm{% if vista == 'semana' %} active{% endif %}" href="{{ week_url }}"{% if vista == 'semana' %} aria-current="page"{% endif %}>Semana</a>
+        <a class="btn btn-sm{% if vista == 'dia' %} active{% endif %}" href="{{ day_url }}"{% if vista == 'dia' %} aria-current="page"{% endif %}>Día</a>
       </div>
       <h3 class="card-title mb-0">{{ period_label }}</h3>
       <div class="card-actions btn-list">
@@ -29,7 +30,7 @@
               {% for day in days %}
                 <th id="dia-{{ day.iso }}">
                   <div class="small fw-semibold text-secondary">{{ day.weekday }}</div>
-                  <div class="calendar-day-number fw-semibold"{% if day.is_today %} aria-current="date"{% endif %}>{{ day.number }}</div>
+                  <a class="calendar-day-number fw-semibold" href="{{ day.href }}"{% if day.is_today %} aria-current="date"{% endif %}>{{ day.number }}</a>
                 </th>
               {% endfor %}
             </tr>
@@ -57,6 +58,22 @@
           <p class="text-secondary mb-0">No hay reservas esta semana.</p>
         </div>
       {% endif %}
+    {% elif vista == "dia" %}
+      <div class="card-body">
+        <div class="mb-3">
+          <div class="small fw-semibold text-secondary">{{ weekday }}</div>
+          <div class="calendar-day-number fw-semibold"{% if is_today %} aria-current="date"{% endif %}>{{ day_number }}</div>
+        </div>
+        {% if reservations %}
+          <div class="d-flex flex-column gap-2">
+            {% for item in reservations %}
+              {% include "reservations/partials/calendar_reservation.html" with show_notes=True %}
+            {% endfor %}
+          </div>
+        {% else %}
+          <p class="text-secondary mb-0">No hay reservas este día.</p>
+        {% endif %}
+      </div>
     {% else %}
     <div class="overflow-x-auto">
       <div class="calendar-month">
@@ -65,7 +82,7 @@
         {% endfor %}
         {% for day in days %}
           <div id="dia-{{ day.iso }}" class="calendar-day{% if day.outside %} bg-gray-100 text-secondary{% endif %}">
-            <div class="calendar-day-number fw-semibold"{% if day.is_today %} aria-current="date"{% endif %}>{{ day.number }}</div>
+            <a class="calendar-day-number fw-semibold" href="{{ day.href }}"{% if day.is_today %} aria-current="date"{% endif %}>{{ day.number }}</a>
             {% for item in day.reservations %}
               {% include "reservations/partials/calendar_reservation.html" %}
             {% endfor %}

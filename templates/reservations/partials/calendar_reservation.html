@@ -6,4 +6,7 @@
   {% elif item.reservation.status == "confirmed" %}
     <span class="badge bg-blue-lt">{{ item.reservation.get_status_display }}</span>
   {% endif %}
+  {% if show_notes and item.reservation.notes %}
+    <span class="calendar-reservation-notes w-100">{{ item.reservation.notes|linebreaksbr }}</span>
+  {% endif %}
 </a>
