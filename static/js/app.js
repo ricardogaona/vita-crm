@@ -9,6 +9,9 @@
    The Mostrar select submits its own form, so the list reloads at the
    new page size without a second button. The Estado select on
    Seguimiento does the same.
+
+   Marcar contactada and Quitar contacto open a confirmation modal.
+   Confirmar submits the row form; Cancelar leaves the list unchanged.
 */
 (function () {
   "use strict";
@@ -121,5 +124,61 @@
       modalEl.addEventListener("shown.bs.modal", afterTransition);
       modalEl.addEventListener("hidden.bs.modal", afterTransition);
     }, 0);
+  });
+
+  var pendingSeguimientoForm = null;
+  var pendingSeguimientoTrigger = null;
+
+  function fillSeguimientoModal(trigger) {
+    if (!trigger) {
+      return;
+    }
+    var title = document.getElementById("seguimiento-confirm-modal-title");
+    var message = document.getElementById("seguimiento-confirm-modal-message");
+    var formId = trigger.getAttribute("data-confirm-form");
+    pendingSeguimientoForm = formId ? document.getElementById(formId) : null;
+    if (title) {
+      title.textContent = trigger.getAttribute("data-confirm-title") || title.textContent;
+    }
+    if (message) {
+      message.textContent = trigger.getAttribute("data-confirm-message") || message.textContent;
+    }
+  }
+
+  document.addEventListener("click", function (event) {
+    var trigger = event.target.closest("[data-confirm-form]");
+    if (!trigger) {
+      return;
+    }
+    pendingSeguimientoTrigger = trigger;
+    fillSeguimientoModal(trigger);
+  });
+
+  document.addEventListener("show.bs.modal", function (event) {
+    var modalEl = event.target;
+    if (!modalEl || modalEl.id !== "seguimiento-confirm-modal") {
+      return;
+    }
+    var related = event.relatedTarget;
+    var trigger = pendingSeguimientoTrigger;
+    if (!trigger && related && typeof related.closest === "function") {
+      trigger = related.closest("[data-confirm-form]");
+    }
+    fillSeguimientoModal(trigger);
+  });
+
+  document.addEventListener("hidden.bs.modal", function (event) {
+    if (event.target && event.target.id === "seguimiento-confirm-modal") {
+      pendingSeguimientoForm = null;
+    }
+  });
+
+  document.addEventListener("click", function (event) {
+    var button = event.target.closest("[data-confirm-submit]");
+    if (!button || !pendingSeguimientoForm) {
+      return;
+    }
+    button.disabled = true;
+    pendingSeguimientoForm.submit();
   });
 })();

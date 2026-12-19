@@ -75,9 +75,10 @@ class SeguimientoScreenTests(TestCase):
         self.assertNotContains(response, "Mostrar")
         self.assertNotContains(response, "Anterior")
         self.assertNotContains(response, "Siguiente")
-        self.assertNotContains(response, "WhatsApp")
+        self.assertNotContains(response, "Abrir Whatsapp")
         self.assertNotContains(response, "Marcar contactada")
         self.assertNotContains(response, "Quitar contacto")
+        self.assertNotContains(response, "seguimiento-confirm-modal")
         self.assertContains(response, "Estado")
         self.assertContains(response, "Pendientes")
         self.assertContains(response, "Contactadas")
@@ -173,9 +174,9 @@ class PendienteListTests(TestCase):
         self.assertEqual(
             rows,
             [
-                "Manana, Ana 0981000001 WhatsApp 16/5/2026 Marcar contactada",
-                "Noche, Beatriz 0981000002 WhatsApp 16/5/2026 Marcar contactada",
-                "Tarde, Carla 0981000003 WhatsApp 16/5/2026 Marcar contactada",
+                "Manana, Ana 0981000001 16/5/2026 Abrir Whatsapp Marcar contactada",
+                "Noche, Beatriz 0981000002 16/5/2026 Abrir Whatsapp Marcar contactada",
+                "Tarde, Carla 0981000003 16/5/2026 Abrir Whatsapp Marcar contactada",
             ],
         )
 
@@ -271,7 +272,7 @@ class PendienteListTests(TestCase):
                 "Vacia, Beatriz — 6/5/2026 Marcar contactada",
             ],
         )
-        self.assertNotContains(response, "WhatsApp")
+        self.assertNotContains(response, "Abrir Whatsapp")
         self.assertNotContains(response, "wa.me")
 
     def test_opening_whatsapp_leaves_her_pendiente(self):
@@ -287,13 +288,18 @@ class PendienteListTests(TestCase):
 
         self.assertRegex(
             row,
-            r'<a class="btn btn-sm ms-2" href="https://wa\.me/595981123456\?[^"]*">WhatsApp</a>',
+            r'<a class="btn btn-sm" href="https://wa\.me/595981123456\?[^"]*">\s*'
+            r'<i class="ti ti-brand-whatsapp" aria-hidden="true"></i>\s*'
+            r"Abrir Whatsapp\s*</a>",
         )
+        self.assertIn("ti-check", row)
         self.assertIn("Marcar contactada", row)
         self.assertNotIn("Quitar contacto", row)
+        self.assertIn('type="button"', row)
+        self.assertNotIn('type="submit"', row)
         self.assertEqual(
             table_rows(self.open_list().content),
-            ["Pendiente, Ana +595 981 123 456 WhatsApp 6/5/2026 Marcar contactada"],
+            ["Pendiente, Ana +595 981 123 456 6/5/2026 Abrir Whatsapp Marcar contactada"],
         )
 
     def test_a_confirmed_reservation_today_or_later_removes_her(self):
@@ -328,7 +334,7 @@ class PendienteListTests(TestCase):
 
         self.assertEqual(
             table_rows(self.open_list().content),
-            ["Atrasada, Ana 0981222333 WhatsApp 6/5/2026 Marcar contactada"],
+            ["Atrasada, Ana 0981222333 6/5/2026 Abrir Whatsapp Marcar contactada"],
         )
 
     def test_a_cancelled_absent_or_attended_reservation_leaves_her_on_the_list(self):
@@ -345,9 +351,9 @@ class PendienteListTests(TestCase):
         self.assertEqual(
             table_rows(self.open_list().content),
             [
-                "Atendida, Carla 0981000003 WhatsApp 6/5/2026 Marcar contactada",
-                "Ausente, Beatriz 0981000002 WhatsApp 6/5/2026 Marcar contactada",
-                "Cancelada, Ana 0981000001 WhatsApp 6/5/2026 Marcar contactada",
+                "Atendida, Carla 0981000003 6/5/2026 Abrir Whatsapp Marcar contactada",
+                "Ausente, Beatriz 0981000002 6/5/2026 Abrir Whatsapp Marcar contactada",
+                "Cancelada, Ana 0981000001 6/5/2026 Abrir Whatsapp Marcar contactada",
             ],
         )
 
@@ -371,7 +377,7 @@ class PendienteListTests(TestCase):
 
         self.assertEqual(
             table_rows(self.open_list().content),
-            ["Ciclo, Carla 0981999888 WhatsApp 11/5/2026 Marcar contactada"],
+            ["Ciclo, Carla 0981999888 11/5/2026 Abrir Whatsapp Marcar contactada"],
         )
 
     def test_the_same_timestamp_shows_her_once(self):
@@ -390,7 +396,7 @@ class PendienteListTests(TestCase):
 
         self.assertEqual(
             table_rows(self.open_list().content),
-            ["Empate, Ana 0981555666 WhatsApp 6/5/2026 Marcar contactada"],
+            ["Empate, Ana 0981555666 6/5/2026 Abrir Whatsapp Marcar contactada"],
         )
 
     def test_rows_sort_by_local_date_then_apellido_nombre_and_id(self):
@@ -406,10 +412,10 @@ class PendienteListTests(TestCase):
         self.assertEqual(
             table_rows(self.open_list().content),
             [
-                "Perez, Carla 0981000001 WhatsApp 6/5/2026 Marcar contactada",
+                "Perez, Carla 0981000001 6/5/2026 Abrir Whatsapp Marcar contactada",
                 "Alvarez, Ana 222 16/5/2026 Marcar contactada",
                 "Alvarez, Ana 111 16/5/2026 Marcar contactada",
-                "Alvarez, Zoe 0981000009 WhatsApp 16/5/2026 Marcar contactada",
+                "Alvarez, Zoe 0981000009 16/5/2026 Abrir Whatsapp Marcar contactada",
             ],
         )
 
@@ -424,7 +430,7 @@ class PendienteListTests(TestCase):
 
         self.assertEqual(
             table_rows(response.content),
-            ["Justa, Ana 0981000021 WhatsApp 25/5/2026 Marcar contactada"],
+            ["Justa, Ana 0981000021 25/5/2026 Abrir Whatsapp Marcar contactada"],
         )
         self.assertNotContains(response, "Pronto, Beatriz")
 
@@ -453,8 +459,8 @@ class PendienteListTests(TestCase):
         self.assertEqual(
             table_rows(response.content),
             [
-                "Acrilico, Beatriz 0981000002 WhatsApp 16/5/2026 Marcar contactada",
-                "Gel, Ana 0981000001 WhatsApp 16/5/2026 Marcar contactada",
+                "Acrilico, Beatriz 0981000002 16/5/2026 Abrir Whatsapp Marcar contactada",
+                "Gel, Ana 0981000001 16/5/2026 Abrir Whatsapp Marcar contactada",
             ],
         )
         self.assertNotContains(response, "GelPronto, Carla")
@@ -524,7 +530,7 @@ class PendienteListTests(TestCase):
         self.assertNotContains(first, "Lista10, Ana")
         self.assertEqual(
             table_rows(second.content),
-            ["Lista10, Ana 0981000010 WhatsApp 6/5/2026 Marcar contactada"],
+            ["Lista10, Ana 0981000010 6/5/2026 Abrir Whatsapp Marcar contactada"],
         )
         self.assertContains(second, "Anterior")
         self.assertContains(second, "Siguiente")
@@ -561,7 +567,7 @@ class PendienteListTests(TestCase):
             table_rows(contactadas.content),
             ["Pendiente, Ana 0981111222 6/5/2026 15/6/2026 15:30 seguimiento Quitar contacto"],
         )
-        self.assertNotContains(contactadas, "WhatsApp")
+        self.assertNotContains(contactadas, "Abrir Whatsapp")
         self.assertNotContains(contactadas, "wa.me")
 
     def test_a_pendiente_row_offers_marcar_and_a_contactada_row_offers_quitar(self):
@@ -586,11 +592,11 @@ class PendienteListTests(TestCase):
 
         self.assertIn("Marcar contactada", pendiente_row)
         self.assertNotIn("Quitar contacto", pendiente_row)
-        self.assertNotIn("WhatsApp", pendiente_row)
+        self.assertNotIn("Abrir Whatsapp", pendiente_row)
         self.assertNotIn("wa.me", pendiente_row)
         self.assertIn("Quitar contacto", contactada_row)
         self.assertNotIn("Marcar contactada", contactada_row)
-        self.assertNotIn("WhatsApp", contactada_row)
+        self.assertNotIn("Abrir Whatsapp", contactada_row)
         self.assertEqual(Contacto.objects.get().performed_service, attention)
 
     def test_a_pendiente_without_a_usable_phone_can_be_marked(self):
@@ -709,6 +715,42 @@ class PendienteListTests(TestCase):
         self.assertNotContains(response, "Siguiente")
         self.assertNotContains(response, "Marcar contactada")
         self.assertNotContains(response, "Quitar contacto")
+        self.assertNotContains(response, "Abrir Whatsapp")
+        self.assertNotContains(response, "seguimiento-confirm-modal")
+
+    def test_acciones_asks_before_marking_or_clearing_a_contacto(self):
+        pendiente = self.make_client("Ana", "Pendiente", phone="0981000001")
+        reached = self.make_client("Beatriz", "Contactada", phone="0981000002")
+        self.make_attention(pendiente, 40, 10)
+        self.make_attention(reached, 40, 11)
+        self._post("marcar", reached.pk)
+
+        pendientes = self.open_list(estado="pendiente")
+        contactadas = self.open_list(estado="contactada")
+        marcar = form_html(pendientes.content, "Marcar contactada")
+        quitar = form_html(contactadas.content, "Quitar contacto")
+
+        self.assertContains(pendientes, '<th scope="col">Acciones</th>')
+        self.assertContains(contactadas, '<th scope="col">Acciones</th>')
+        self.assertNotContains(pendientes, '<span class="visually-hidden">Acciones</span>')
+        self.assertIn('type="button"', marcar)
+        self.assertNotIn('type="submit"', marcar)
+        self.assertIn('data-bs-target="#seguimiento-confirm-modal"', marcar)
+        self.assertIn("ti-brand-whatsapp", pendientes.content.decode())
+        self.assertIn("ti-check", marcar)
+        self.assertIn('type="button"', quitar)
+        self.assertNotIn('type="submit"', quitar)
+        self.assertIn('data-bs-target="#seguimiento-confirm-modal"', quitar)
+        self.assertContains(pendientes, "Cancelar")
+        self.assertContains(pendientes, "Confirmar")
+        self.assertContains(pendientes, "¿Registrar el contacto de esta clienta?")
+        self.assertContains(pendientes, "¿Registrar el contacto de Pendiente, Ana?")
+        self.assertContains(contactadas, "Cancelar")
+        self.assertContains(contactadas, "Confirmar")
+        self.assertContains(contactadas, "¿Quitar el contacto de esta clienta?")
+        self.assertContains(contactadas, "¿Quitar el contacto de Contactada, Beatriz?")
+        self.assertContains(pendientes, 'id="seguimiento-confirm-modal"')
+        self.assertContains(contactadas, 'id="seguimiento-confirm-modal"')
 
     def test_changing_estado_keeps_page_size_and_drops_the_page(self):
         client = self.make_client("Ana", "Lista", phone="0981000001")
@@ -764,7 +806,7 @@ class PendienteListTests(TestCase):
         self.assertTrue(PerformedService.objects.filter(pk=older.pk).exists())
         self.assertEqual(
             table_rows(self.open_list().content),
-            ["Borrada, Ana 0981111222 WhatsApp 26/4/2026 Marcar contactada"],
+            ["Borrada, Ana 0981111222 26/4/2026 Abrir Whatsapp Marcar contactada"],
         )
         self.assertNotContains(self.open_list(estado="contactada"), "Borrada, Ana")
 
@@ -784,7 +826,7 @@ class PendienteListTests(TestCase):
         self.assertIsNone(reservation.attended_at)
         self.assertEqual(
             table_rows(self.open_list().content),
-            ["Anterior, Ana 0981111222 WhatsApp 26/4/2026 Marcar contactada"],
+            ["Anterior, Ana 0981111222 26/4/2026 Abrir Whatsapp Marcar contactada"],
         )
         self.assertNotContains(self.open_list(estado="contactada"), "Anterior, Ana")
 
@@ -916,7 +958,7 @@ class PendienteListTests(TestCase):
         self.assertEqual(Contacto.objects.get().contacted_at, MARKED_AT)
         self.assertEqual(
             table_rows(self.open_list().content),
-            ["Nueva, Ana 0981111222 WhatsApp 16/5/2026 Marcar contactada"],
+            ["Nueva, Ana 0981111222 16/5/2026 Abrir Whatsapp Marcar contactada"],
         )
         self.assertNotContains(self.open_list(estado="contactada"), "Nueva, Ana")
 
