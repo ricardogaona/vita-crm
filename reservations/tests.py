@@ -1502,7 +1502,7 @@ class ReservationCalendarTests(TestCase):
             {"vista": "dia", "fecha": "2026-12-18"},
         )
         html = response.content.decode()
-        agenda = html.split('class="d-flex flex-column gap-2"', 1)[1].split("</main>", 1)[0]
+        agenda = html.split('class="list-group list-group-flush"', 1)[1].split("</main>", 1)[0]
 
         self.assertIn("09:30", agenda)
         self.assertIn("11:00", agenda)

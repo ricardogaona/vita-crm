@@ -14,7 +14,15 @@
         <a class="btn btn-sm{% if vista == 'semana' %} active{% endif %}" href="{{ week_url }}"{% if vista == 'semana' %} aria-current="page"{% endif %}>Semana</a>
         <a class="btn btn-sm{% if vista == 'dia' %} active{% endif %}" href="{{ day_url }}"{% if vista == 'dia' %} aria-current="page"{% endif %}>Día</a>
       </div>
-      <h3 class="card-title mb-0">{{ period_label }}</h3>
+      <h3 class="card-title mb-0">
+        {% if vista == "dia" %}
+          {{ weekday_name }}
+          <span class="calendar-day-number"{% if is_today %} aria-current="date"{% endif %}>{{ day_number }}</span>
+          de {{ month_name }} de {{ year }}
+        {% else %}
+          {{ period_label }}
+        {% endif %}
+      </h3>
       <div class="card-actions btn-list">
         <a class="btn btn-sm" href="{{ previous_url }}">Anterior</a>
         <a class="btn btn-sm" href="{{ today_url }}">Hoy</a>
@@ -59,21 +67,32 @@
         </div>
       {% endif %}
     {% elif vista == "dia" %}
-      <div class="card-body">
-        <div class="mb-3">
-          <div class="small fw-semibold text-secondary">{{ weekday }}</div>
-          <div class="calendar-day-number fw-semibold"{% if is_today %} aria-current="date"{% endif %}>{{ day_number }}</div>
+      {% if reservations %}
+        <div class="list-group list-group-flush">
+          {% for item in reservations %}
+            <a class="list-group-item list-group-item-action d-flex gap-3 text-body" href="{{ item.href }}">
+              <span class="calendar-day-time">{{ item.reservation.scheduled_at|date:"H:i" }}</span>
+              <span class="flex-fill">
+                <span class="d-flex flex-wrap align-items-center gap-2">
+                  <span>{{ item.reservation.client }}</span>
+                  {% if item.reservation.status == "attended" %}
+                    <span class="badge bg-success-lt">{{ item.reservation.get_status_display }}</span>
+                  {% elif item.reservation.status == "confirmed" %}
+                    <span class="badge bg-blue-lt">{{ item.reservation.get_status_display }}</span>
+                  {% endif %}
+                </span>
+                {% if item.reservation.notes %}
+                  <span class="calendar-reservation-notes d-block text-secondary mt-1">{{ item.reservation.notes|linebreaksbr }}</span>
+                {% endif %}
+              </span>
+            </a>
+          {% endfor %}
         </div>
-        {% if reservations %}
-          <div class="d-flex flex-column gap-2">
-            {% for item in reservations %}
-              {% include "reservations/partials/calendar_reservation.html" with show_notes=True %}
-            {% endfor %}
-          </div>
-        {% else %}
+      {% else %}
+        <div class="card-body">
           <p class="text-secondary mb-0">No hay reservas este día.</p>
-        {% endif %}
-      </div>
+        </div>
+      {% endif %}
     {% else %}
     <div class="overflow-x-auto">
       <div class="calendar-month">

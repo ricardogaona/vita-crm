@@ -37,6 +37,15 @@ MONTH_NAMES = (
     "Diciembre",
 )
 WEEKDAY_NAMES = ("Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom")
+WEEKDAY_FULL = (
+    "lunes",
+    "martes",
+    "miércoles",
+    "jueves",
+    "viernes",
+    "sábado",
+    "domingo",
+)
 
 
 def _page(title, description, breadcrumbs):
@@ -326,8 +335,10 @@ def _reservation_day(request, reference, today):
         {
             "vista": "dia",
             "period_label": _day_label(reference),
+            "weekday_name": WEEKDAY_FULL[reference.weekday()].capitalize(),
             "day_number": reference.day,
-            "weekday": WEEKDAY_NAMES[reference.weekday()],
+            "month_name": MONTH_NAMES[reference.month].lower(),
+            "year": reference.year,
             "is_today": reference == today,
             "reservations": [
                 _calendar_entry(

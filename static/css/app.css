@@ -124,6 +124,15 @@ a.calendar-day-number {
   border-radius: 999px;
   background: var(--tblr-primary);
   color: var(--tblr-white);
+  vertical-align: middle;
+}
+
+.calendar-day-time {
+  flex: none;
+  width: 3.25rem;
+  padding-top: 0.125rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 .calendar-week {
