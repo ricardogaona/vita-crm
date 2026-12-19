@@ -1,0 +1,43 @@
+{% extends "layouts/dashboard.html" %}
+
+{% block title %}Calendario · Vita CRM{% endblock %}
+
+{% block page_actions %}
+  <a class="btn" href="{% url 'reservas:lista' %}">Listado</a>
+{% endblock %}
+
+{% block dashboard_content %}
+  <div class="card">
+    <div class="card-header">
+      <h3 class="card-title mb-0">{{ month_label }}</h3>
+      <div class="card-actions btn-list">
+        <a class="btn btn-sm" href="{{ previous_url }}">Anterior</a>
+        <a class="btn btn-sm" href="{{ today_url }}">Hoy</a>
+        <a class="btn btn-sm" href="{{ next_url }}">Siguiente</a>
+      </div>
+    </div>
+    <div class="overflow-x-auto">
+      <div class="calendar-month">
+        {% for name in weekday_names %}
+          <div class="calendar-weekday small fw-semibold text-secondary">{{ name }}</div>
+        {% endfor %}
+        {% for day in days %}
+          <div id="dia-{{ day.iso }}" class="calendar-day{% if day.outside %} bg-gray-100 text-secondary{% endif %}">
+            <div class="calendar-day-number fw-semibold"{% if day.is_today %} aria-current="date"{% endif %}>{{ day.number }}</div>
+            {% for item in day.reservations %}
+              <a class="d-flex flex-wrap align-items-baseline gap-1 mt-1 small text-body text-decoration-none" href="{{ item.href }}">
+                <span>{{ item.reservation.scheduled_at|date:"H:i" }}</span>
+                <span>{{ item.reservation.client }}</span>
+                {% if item.reservation.status == "attended" %}
+                  <span class="badge bg-success-lt">{{ item.reservation.get_status_display }}</span>
+                {% elif item.reservation.status == "confirmed" %}
+                  <span class="badge bg-blue-lt">{{ item.reservation.get_status_display }}</span>
+                {% endif %}
+              </a>
+            {% endfor %}
+          </div>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+{% endblock %}

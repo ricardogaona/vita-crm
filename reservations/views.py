@@ -1,9 +1,13 @@
-from datetime import datetime
+from calendar import Calendar, monthrange
+from collections import defaultdict
+from datetime import date, datetime
+from urllib.parse import parse_qs, quote, urlencode, urlsplit
 
 from django.contrib import messages
 from django.db import transaction
 from django.shortcuts import get_object_or_404, redirect, render
-from django.urls import reverse
+from django.urls import Resolver404, resolve, reverse
+from django.utils import timezone
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 from django.views.decorators.vary import vary_on_headers
 
@@ -15,6 +19,24 @@ from .forms import ReservationForm
 from .models import Reservation, StatusChoices
 
 SEARCH_LIMIT = 20
+CALENDAR_STATUSES = (StatusChoices.CONFIRMED, StatusChoices.ATTENDED)
+CALENDAR_VIEWS = {"mes", "semana", "dia"}
+MONTH_NAMES = (
+    "",
+    "Enero",
+    "Febrero",
+    "Marzo",
+    "Abril",
+    "Mayo",
+    "Junio",
+    "Julio",
+    "Agosto",
+    "Septiembre",
+    "Octubre",
+    "Noviembre",
+    "Diciembre",
+)
+WEEKDAY_NAMES = ("Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom")
 
 
 def _page(title, description, breadcrumbs):
@@ -50,6 +72,77 @@ def _posted_client_id(data):
     if raw.isdigit():
         return int(raw)
     return None
+
+
+def _shift_month(day, offset):
+    month_index = day.month - 1 + offset
+    year = day.year + month_index // 12
+    month = month_index % 12 + 1
+    last_day = monthrange(year, month)[1]
+    return date(year, month, min(day.day, last_day))
+
+
+def _month_url(day):
+    query = urlencode((("vista", "mes"), ("fecha", day.isoformat())))
+    return f"{reverse('reservas:calendario')}?{query}"
+
+
+def _calendar_return_path(raw):
+    """Acepta solo la dirección interna del calendario, con vista y fecha si son válidas."""
+    text = (raw or "").strip()
+    if not text or not text.startswith("/") or text.startswith("//") or "\\" in text:
+        return None
+    parsed = urlsplit(text)
+    if parsed.scheme or parsed.netloc:
+        return None
+    try:
+        match = resolve(parsed.path)
+    except Resolver404:
+        return None
+    if match.view_name != "reservas:calendario":
+        return None
+    query = parse_qs(parsed.query, keep_blank_values=False)
+    params = []
+    vista = query.get("vista") or []
+    fecha = query.get("fecha") or []
+    if len(vista) == 1 and vista[0] in CALENDAR_VIEWS:
+        params.append(("vista", vista[0]))
+    if len(fecha) == 1 and _parse_date(fecha[0])[0] is not None:
+        params.append(("fecha", fecha[0]))
+    path = reverse("reservas:calendario")
+    if not params:
+        return path
+    return f"{path}?{urlencode(params)}"
+
+
+def _month_grid(reference, today, weeks, reservations):
+    by_day = defaultdict(list)
+    for reservation in reservations:
+        local_day = timezone.localtime(reservation.scheduled_at).date()
+        by_day[local_day].append(reservation)
+    return_path = quote(_month_url(reference), safe="")
+    days = []
+    for week in weeks:
+        for day in week:
+            entries = []
+            for reservation in by_day.get(day, []):
+                detail = reverse("reservas:detalle", kwargs={"pk": reservation.pk})
+                entries.append(
+                    {
+                        "reservation": reservation,
+                        "href": f"{detail}?volver={return_path}",
+                    }
+                )
+            days.append(
+                {
+                    "iso": day.isoformat(),
+                    "number": day.day,
+                    "outside": day.month != reference.month,
+                    "is_today": day == today,
+                    "reservations": entries,
+                }
+            )
+    return days
 
 
 def _performed_service(reservation):
@@ -95,6 +188,43 @@ def reservation_list(request):
     return render(request, "reservations/list.html", context)
 
 
+@require_GET
+def reservation_calendar(request):
+    # Semana y día llegan después. Una vista ausente o desconocida abre el mes.
+    today = timezone.localdate()
+    reference = _parse_date(request.GET.get("fecha"))[0] or today
+    weeks = Calendar(firstweekday=0).monthdatescalendar(reference.year, reference.month)
+    first, last = weeks[0][0], weeks[-1][-1]
+    reservations = (
+        Reservation.objects.select_related("client")
+        .filter(
+            status__in=CALENDAR_STATUSES,
+            scheduled_at__date__gte=first,
+            scheduled_at__date__lte=last,
+        )
+        .order_by("scheduled_at", "pk")
+    )
+    context = _page(
+        "Calendario",
+        "Reservas confirmadas y atendidas del mes.",
+        [
+            {"label": "Reservas", "url": default_list_url("reservas:lista")},
+            {"label": "Calendario"},
+        ],
+    )
+    context.update(
+        {
+            "month_label": f"{MONTH_NAMES[reference.month]} {reference.year}",
+            "weekday_names": WEEKDAY_NAMES,
+            "days": _month_grid(reference, today, weeks, reservations),
+            "previous_url": _month_url(_shift_month(reference, -1)),
+            "next_url": _month_url(_shift_month(reference, 1)),
+            "today_url": _month_url(today),
+        }
+    )
+    return render(request, "reservations/calendar.html", context)
+
+
 @require_http_methods(["GET", "POST"])
 def reservation_create(request):
     form = ReservationForm(request.POST or None)
@@ -130,11 +260,14 @@ def reservation_detail(request, pk):
         Reservation.objects.select_related("client"),
         pk=pk,
     )
+    back = _calendar_return_path(request.GET.get("volver")) or default_list_url(
+        "reservas:lista"
+    )
     context = _page(
         str(reservation),
         "Datos de la reserva.",
         [
-            {"label": "Reservas", "url": default_list_url("reservas:lista")},
+            {"label": "Reservas", "url": back},
             {"label": str(reservation)},
         ],
     )

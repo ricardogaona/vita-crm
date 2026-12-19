@@ -84,3 +84,39 @@
 #periodo-fechas[hidden] {
   display: none !important;
 }
+
+.calendar-month {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  border-top: 1px solid var(--tblr-border-color);
+  border-left: 1px solid var(--tblr-border-color);
+}
+
+@media (max-width: 767.98px) {
+  .calendar-month {
+    grid-template-columns: repeat(7, minmax(9rem, 1fr));
+    min-width: 63rem;
+  }
+}
+
+.calendar-weekday,
+.calendar-day {
+  padding: 0.4rem;
+  border-right: 1px solid var(--tblr-border-color);
+  border-bottom: 1px solid var(--tblr-border-color);
+}
+
+.calendar-day {
+  min-height: 5.5rem;
+}
+
+.calendar-day-number[aria-current="date"] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 999px;
+  background: var(--tblr-primary);
+  color: var(--tblr-white);
+}

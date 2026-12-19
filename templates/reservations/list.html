@@ -3,6 +3,7 @@
 {% block title %}Reservas · Vita CRM{% endblock %}
 
 {% block page_actions %}
+  <a class="btn" href="{% url 'reservas:calendario' %}">Calendario</a>
   <a class="btn btn-primary" href="{% url 'reservas:nueva' %}">
     <i class="ti ti-plus" aria-hidden="true"></i>
     Nueva reserva

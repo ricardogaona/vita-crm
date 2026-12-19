@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
@@ -13,6 +13,7 @@ from clients.models import Client
 from clients.tests import form_html, input_values, option_values, selected_options
 from performed_services.models import PerformedService
 from professionals.models import Professional
+from ui.lists import default_list_url
 
 from .models import Reservation, StatusChoices
 
@@ -603,3 +604,364 @@ class ReservationAdminTests(TestCase):
         self.assertEqual(reservation.notes, "Desde el admin")
         self.assertEqual(reservation.status, StatusChoices.ATTENDED)
         self.assertEqual(timezone.localtime(reservation.attended_at), aware(2026, 3, 15, 16, 30))
+
+
+class ReservationCalendarTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user("visitante", password="clave-segura")
+        self.client.force_login(self.user)
+        self.client_record = Client.objects.create(first_name="Ana", last_name="Gomez")
+        patcher = patch(
+            "reservations.views.timezone.localdate",
+            return_value=date(2026, 12, 18),
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _client(self, first_name, last_name):
+        return Client.objects.create(first_name=first_name, last_name=last_name)
+
+    def _reservation(self, **kwargs):
+        values = {
+            "client": self.client_record,
+            "scheduled_at": aware(2026, 12, 18, 9, 30),
+            "status": StatusChoices.CONFIRMED,
+        }
+        values.update(kwargs)
+        return Reservation.objects.create(**values)
+
+    def _day_cell(self, response, iso):
+        html = response.content.decode()
+        marker = f'id="dia-{iso}"'
+        self.assertIn(marker, html)
+        fragment = html.split(marker, 1)[1]
+        fragment = fragment.split('id="dia-', 1)[0]
+        fragment = fragment.split("</main>", 1)[0]
+        return fragment
+
+    def _crumbs(self, response):
+        html = response.content.decode()
+        return html.split('aria-label="Migas de pan"', 1)[1].split("</nav>", 1)[0]
+
+    def test_anonymous_user_goes_to_login(self):
+        self.client.logout()
+        response = self.client.get(reverse("reservas:calendario"))
+
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("/admin/login/", response.url)
+
+    def test_list_opens_todays_month_and_calendar_returns_to_the_list(self):
+        self._reservation()
+        self._reservation(
+            client=self._client("Beatriz", "Diaz"),
+            scheduled_at=aware(2026, 3, 15, 10, 0),
+        )
+        listed = self.client.get(reverse("reservas:lista"), follow=True)
+
+        self.assertContains(listed, f'href="{reverse("reservas:calendario")}"')
+        self.assertContains(listed, ">Calendario<")
+
+        opened = self.client.get(reverse("reservas:calendario"))
+
+        self.assertContains(opened, "Diciembre 2026")
+        self.assertContains(opened, "Gomez, Ana")
+        self.assertNotContains(opened, "Diaz, Beatriz")
+        self.assertContains(opened, f'href="{reverse("reservas:lista")}"')
+        self.assertContains(opened, ">Listado<")
+
+    def test_menu_still_opens_the_list(self):
+        response = self.client.get(reverse("reservas:calendario"))
+        nav = response.content.decode().split('aria-label="Navegación principal"', 1)[1]
+        nav = nav.split("</aside>", 1)[0]
+        reservas = nav.split(">Reservas<", 1)[0]
+
+        self.assertIn(f'href="{default_list_url("reservas:lista")}"', reservas)
+        self.assertIn("active", reservas)
+        self.assertNotIn("/calendario/", reservas)
+
+    def test_month_shows_confirmed_and_attended_without_notes(self):
+        self._reservation(notes="Traer referencia de color")
+        self._reservation(
+            scheduled_at=aware(2026, 12, 18, 11, 0),
+            status=StatusChoices.ATTENDED,
+        )
+        response = self.client.get(reverse("reservas:calendario"))
+        cell = self._day_cell(response, "2026-12-18")
+
+        self.assertIn("09:30", cell)
+        self.assertIn("11:00", cell)
+        self.assertIn("Gomez, Ana", cell)
+        self.assertIn("Confirmada", cell)
+        self.assertIn("Atendida", cell)
+        self.assertIn("bg-blue-lt", cell)
+        self.assertIn("bg-success-lt", cell)
+        self.assertNotContains(response, "Traer referencia de color")
+
+    def test_cancelled_and_missed_stay_off_the_calendar(self):
+        self._reservation()
+        self._reservation(
+            client=self._client("Carla", "Ruiz"),
+            scheduled_at=aware(2026, 12, 18, 12, 0),
+            status=StatusChoices.CANCELLED,
+        )
+        self._reservation(
+            client=self._client("Dora", "Silva"),
+            scheduled_at=aware(2026, 12, 18, 13, 0),
+            status=StatusChoices.NO_SHOW,
+        )
+        response = self.client.get(reverse("reservas:calendario"))
+
+        self.assertContains(response, "Gomez, Ana")
+        self.assertNotContains(response, "Ruiz, Carla")
+        self.assertNotContains(response, "Silva, Dora")
+
+    def test_past_confirmed_reservation_stays_confirmed(self):
+        self._reservation(scheduled_at=aware(2020, 1, 2, 8, 0))
+        response = self.client.get(
+            reverse("reservas:calendario"),
+            {"vista": "mes", "fecha": "2020-01-02"},
+        )
+        cell = self._day_cell(response, "2020-01-02")
+
+        self.assertIn("08:00", cell)
+        self.assertIn("Confirmada", cell)
+        self.assertNotIn("Atendida", cell)
+
+    def test_reservations_are_ordered_by_time_then_creation(self):
+        first = self._client("Ada", "Primera")
+        second = self._client("Bea", "Segunda")
+        third = self._client("Cia", "Tarde")
+        self._reservation(client=first, scheduled_at=aware(2026, 12, 2, 10, 0))
+        self._reservation(client=second, scheduled_at=aware(2026, 12, 2, 10, 0))
+        self._reservation(client=third, scheduled_at=aware(2026, 12, 2, 11, 0))
+        for hour in range(8, 20):
+            self._reservation(scheduled_at=aware(2026, 12, 18, hour, 0))
+
+        response = self.client.get(reverse("reservas:calendario"))
+        same_hour = self._day_cell(response, "2026-12-02")
+        full_day = self._day_cell(response, "2026-12-18")
+
+        self.assertLess(same_hour.index("Primera, Ada"), same_hour.index("Segunda, Bea"))
+        self.assertLess(same_hour.index("Segunda, Bea"), same_hour.index("Tarde, Cia"))
+        self.assertLess(same_hour.index("10:00"), same_hour.index("11:00"))
+        self.assertEqual(full_day.count("Gomez, Ana"), 12)
+        self.assertNotIn("más", full_day)
+
+    def test_empty_day_shows_only_its_number(self):
+        self._reservation()
+        response = self.client.get(reverse("reservas:calendario"))
+        cell = self._day_cell(response, "2026-12-19")
+
+        self.assertIn(">19<", cell)
+        self.assertNotIn("<a", cell)
+        self.assertNotIn("Gomez, Ana", cell)
+
+    def test_month_includes_neighbor_days_and_their_reservations(self):
+        leading = self._client("Luna", "Borde")
+        trailing = self._client("Domingo", "Borde")
+        before = self._client("Antes", "Fuera")
+        after = self._client("Despues", "Fuera")
+        self._reservation(client=leading, scheduled_at=aware(2026, 11, 30, 16, 0))
+        self._reservation(client=trailing, scheduled_at=aware(2027, 1, 3, 8, 15))
+        self._reservation(client=before, scheduled_at=aware(2026, 11, 29, 10, 0))
+        self._reservation(client=after, scheduled_at=aware(2027, 1, 4, 10, 0))
+
+        response = self.client.get(reverse("reservas:calendario"))
+        november = self._day_cell(response, "2026-11-30")
+        january = self._day_cell(response, "2027-01-03")
+        in_month = self._day_cell(response, "2026-12-01")
+
+        self.assertIn("16:00", november)
+        self.assertIn("Borde, Luna", november)
+        self.assertIn("bg-gray-100", november)
+        self.assertIn("text-secondary", november)
+        self.assertIn("08:15", january)
+        self.assertIn("Borde, Domingo", january)
+        self.assertIn("bg-gray-100", january)
+        self.assertNotIn("bg-gray-100", in_month)
+        self.assertNotContains(response, "Fuera, Antes")
+        self.assertNotContains(response, "Fuera, Despues")
+
+    def test_today_is_marked(self):
+        response = self.client.get(reverse("reservas:calendario"))
+
+        self.assertIn('aria-current="date"', self._day_cell(response, "2026-12-18"))
+        self.assertNotIn('aria-current="date"', self._day_cell(response, "2026-12-17"))
+
+    def test_previous_and_next_move_a_month_and_clamp_the_day(self):
+        self._reservation(scheduled_at=aware(2026, 2, 28, 9, 0))
+        self._reservation(
+            client=self._client("Bisiesta", "Febrero"),
+            scheduled_at=aware(2024, 2, 29, 9, 0),
+        )
+        january = self.client.get(
+            reverse("reservas:calendario"),
+            {"vista": "mes", "fecha": "2026-01-31"},
+        )
+        leap = self.client.get(
+            reverse("reservas:calendario"),
+            {"vista": "mes", "fecha": "2024-01-31"},
+        )
+
+        self.assertContains(january, "fecha=2026-02-28")
+        self.assertContains(january, "fecha=2025-12-31")
+        self.assertContains(january, "Enero 2026")
+        self.assertContains(leap, "fecha=2024-02-29")
+
+        february = self.client.get(
+            reverse("reservas:calendario"),
+            {"vista": "mes", "fecha": "2026-02-28"},
+        )
+        self.assertContains(february, "Febrero 2026")
+        self.assertContains(february, "Gomez, Ana")
+        self.assertContains(february, "09:00")
+
+    def test_today_control_returns_to_today_and_stays_on_the_month(self):
+        self._reservation()
+        self._reservation(
+            client=self._client("Beatriz", "Diaz"),
+            scheduled_at=aware(2026, 3, 15, 10, 0),
+        )
+        march = self.client.get(
+            reverse("reservas:calendario"),
+            {"vista": "mes", "fecha": "2026-03-15"},
+        )
+
+        self.assertContains(march, "vista=mes")
+        self.assertContains(march, "fecha=2026-12-18")
+        self.assertContains(march, ">Hoy<")
+
+        today = self.client.get(
+            reverse("reservas:calendario"),
+            {"vista": "mes", "fecha": "2026-12-18"},
+        )
+        self.assertContains(today, "Diciembre 2026")
+        self.assertContains(today, "Gomez, Ana")
+        self.assertNotContains(today, "Diaz, Beatriz")
+
+    def test_missing_or_invalid_address_opens_todays_month(self):
+        self._reservation()
+        self._reservation(
+            client=self._client("Beatriz", "Diaz"),
+            scheduled_at=aware(2026, 3, 15, 10, 0),
+        )
+
+        for params in (
+            {},
+            {"fecha": "2026-02-31"},
+            {"fecha": "ayer"},
+            {"vista": "mes", "fecha": "2026-13-40"},
+            {"vista": "agenda", "fecha": "no"},
+        ):
+            opened = self.client.get(reverse("reservas:calendario"), params)
+            self.assertContains(opened, "Diciembre 2026")
+            self.assertContains(opened, "Gomez, Ana")
+            self.assertNotContains(opened, "Diaz, Beatriz")
+
+    def test_unknown_view_opens_the_month_of_a_valid_date(self):
+        self._reservation()
+        self._reservation(
+            client=self._client("Beatriz", "Diaz"),
+            scheduled_at=aware(2026, 3, 15, 10, 0),
+        )
+
+        for params in (
+            {"vista": "agenda", "fecha": "2026-03-15"},
+            {"fecha": "2026-03-15"},
+            {"vista": "mes", "fecha": "2026-03-15"},
+        ):
+            opened = self.client.get(reverse("reservas:calendario"), params)
+            self.assertContains(opened, "Marzo 2026")
+            self.assertContains(opened, "Diaz, Beatriz")
+            self.assertNotContains(opened, "Gomez, Ana")
+            self.assertContains(opened, "vista=mes")
+
+    def test_opening_a_reservation_returns_to_that_month(self):
+        reservation = self._reservation(
+            scheduled_at=aware(2026, 3, 15, 15, 0),
+            notes="Traer referencia de color",
+        )
+        calendar = "/reservas/calendario/?vista=mes&fecha=2026-03-15"
+        opened = self.client.get(
+            reverse("reservas:calendario"),
+            {"vista": "mes", "fecha": "2026-03-15"},
+        )
+        needle = f'{reverse("reservas:detalle", kwargs={"pk": reservation.pk})}?volver='
+        html = opened.content.decode()
+        self.assertIn(needle, html)
+        href = html[html.index(needle):].split('"', 1)[0].replace("&amp;", "&")
+
+        detail = self.client.get(href)
+        crumbs = self._crumbs(detail)
+
+        self.assertIn(f'href="{calendar}"'.replace("&", "&amp;"), crumbs)
+        self.assertContains(detail, "Traer referencia de color")
+        self.assertContains(detail, "Atendida el")
+        self.assertContains(detail, "Eliminar")
+        self.assertContains(detail, "Esta reserva todavía no tiene servicios realizados.")
+
+    def test_detail_without_a_valid_return_goes_back_to_the_list(self):
+        reservation = self._reservation()
+        detail_url = reverse("reservas:detalle", kwargs={"pk": reservation.pk})
+        listed = self.client.get(reverse("reservas:lista"), follow=True)
+        list_href = default_list_url("reservas:lista")
+
+        self.assertContains(listed, f'href="{detail_url}"')
+        self.assertNotContains(listed, "volver=")
+
+        plain = self.client.get(detail_url)
+        self.assertIn(f'href="{list_href}"', self._crumbs(plain))
+        self.assertNotIn("calendario", self._crumbs(plain))
+
+        for raw in (
+            "https://evil.example/reservas/calendario/?vista=mes&fecha=2026-12-18",
+            "//evil.example/reservas/calendario/",
+            "/admin/",
+            "/reservas/1/",
+            "/reservas/calendario/?vista=mes&fecha=2026-12-18&next=https://evil.example",
+        ):
+            response = self.client.get(detail_url, {"volver": raw})
+            crumbs = self._crumbs(response)
+            self.assertNotIn("evil.example", response.content.decode())
+            if "next=" in raw:
+                self.assertIn("fecha=2026-12-18", crumbs)
+                self.assertIn("vista=mes", crumbs)
+                self.assertNotIn("next=", crumbs)
+            else:
+                self.assertIn(f'href="{list_href}"', crumbs)
+                self.assertNotIn("calendario", crumbs)
+
+    def test_calendar_does_not_create_or_search(self):
+        listed = self.client.get(reverse("reservas:lista"), follow=True)
+        calendar = self.client.get(reverse("reservas:calendario"))
+
+        self.assertContains(listed, "Nueva reserva")
+        self.assertContains(listed, 'name="q"')
+        self.assertContains(listed, 'name="estado"')
+        self.assertNotContains(calendar, "Nueva reserva")
+        self.assertNotContains(calendar, reverse("reservas:nueva"))
+        self.assertNotContains(calendar, 'name="q"')
+        self.assertNotContains(calendar, 'name="estado"')
+        self.assertNotContains(calendar, "Buscar")
+
+    def test_hours_are_read_in_buenos_aires(self):
+        self._reservation(scheduled_at=aware(2026, 12, 17, 23, 30))
+        self._reservation(scheduled_at=aware(2026, 12, 18, 0, 30))
+        response = self.client.get(reverse("reservas:calendario"))
+        late = self._day_cell(response, "2026-12-17")
+        early = self._day_cell(response, "2026-12-18")
+
+        self.assertIn("23:30", late)
+        self.assertNotIn("00:30", late)
+        self.assertIn("00:30", early)
+        self.assertNotIn("23:30", early)
+
+    def test_month_scrolls_sideways_and_the_badge_can_wrap(self):
+        self._reservation()
+        response = self.client.get(reverse("reservas:calendario"))
+        html = response.content.decode()
+
+        self.assertLess(html.index("overflow-x-auto"), html.index('id="dia-2026-12-01"'))
+        cell = self._day_cell(response, "2026-12-18")
+        self.assertIn("flex-wrap", cell)
+        self.assertIn("bg-blue-lt", cell)
