@@ -1,6 +1,6 @@
 # Frontend
 
-La interfaz de Vita CRM se renderiza en el servidor con Django Templates. Tabler aporta el layout y los componentes visuales. HTMX actualiza fragmentos de página. El JavaScript propio queda en `static/js/app.js` y solo inicializa tooltips y popovers que Tabler no activa solo.
+La interfaz de Vita CRM se renderiza en el servidor con Django Templates. Tabler aporta el layout y los componentes visuales. HTMX actualiza fragmentos de página. El JavaScript propio queda en `static/js/app.js`: inicializa tooltips y popovers que Tabler no activa solo, y envía los controles Mostrar y Estado cuando cambian el tamaño de página o el filtro de seguimiento.
 
 ## Piezas
 

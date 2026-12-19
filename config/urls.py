@@ -17,4 +17,5 @@ urlpatterns = [
     path("profesionales/", include("professionals.urls")),
     path("servicios/", include("services.urls")),
     path("atenciones/", include("performed_services.urls")),
+    path("seguimiento/", include("followups.urls")),
 ]

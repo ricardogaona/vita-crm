@@ -1,3 +1,4 @@
+{% load lists %}
 <aside class="navbar navbar-vertical navbar-expand-lg" data-bs-theme="light" aria-label="Navegación principal">
   <div class="container-fluid">
     <button
@@ -31,7 +32,7 @@
         <li class="nav-item">
           <a
             class="nav-link{% if request.resolver_match.namespace == 'clientes' %} active{% endif %}"
-            href="{% url 'clientes:lista' %}"
+            href="{% list_url 'clientes:lista' %}"
             {% if request.resolver_match.namespace == 'clientes' %}aria-current="page"{% endif %}
           >
             <span class="nav-link-icon">
@@ -43,7 +44,7 @@
         <li class="nav-item">
           <a
             class="nav-link{% if request.resolver_match.namespace == 'reservas' %} active{% endif %}"
-            href="{% url 'reservas:lista' %}"
+            href="{% list_url 'reservas:lista' %}"
             {% if request.resolver_match.namespace == 'reservas' %}aria-current="page"{% endif %}
           >
             <span class="nav-link-icon">
@@ -55,7 +56,7 @@
         <li class="nav-item">
           <a
             class="nav-link{% if request.resolver_match.namespace == 'atenciones' %} active{% endif %}"
-            href="{% url 'atenciones:lista' %}"
+            href="{% list_url 'atenciones:lista' %}"
             {% if request.resolver_match.namespace == 'atenciones' %}aria-current="page"{% endif %}
           >
             <span class="nav-link-icon">
@@ -66,8 +67,20 @@
         </li>
         <li class="nav-item">
           <a
+            class="nav-link{% if request.resolver_match.namespace == 'seguimiento' %} active{% endif %}"
+            href="{% list_url 'seguimiento:lista' %}"
+            {% if request.resolver_match.namespace == 'seguimiento' %}aria-current="page"{% endif %}
+          >
+            <span class="nav-link-icon">
+              <i class="ti ti-message" aria-hidden="true"></i>
+            </span>
+            <span class="nav-link-title">Seguimiento</span>
+          </a>
+        </li>
+        <li class="nav-item">
+          <a
             class="nav-link{% if request.resolver_match.namespace == 'profesionales' %} active{% endif %}"
-            href="{% url 'profesionales:lista' %}"
+            href="{% list_url 'profesionales:lista' %}"
             {% if request.resolver_match.namespace == 'profesionales' %}aria-current="page"{% endif %}
           >
             <span class="nav-link-icon">
@@ -79,7 +92,7 @@
         <li class="nav-item">
           <a
             class="nav-link{% if request.resolver_match.namespace == 'servicios' %} active{% endif %}"
-            href="{% url 'servicios:lista' %}"
+            href="{% list_url 'servicios:lista' %}"
             {% if request.resolver_match.namespace == 'servicios' %}aria-current="page"{% endif %}
           >
             <span class="nav-link-icon">

@@ -7,12 +7,14 @@ app_name = "atenciones"
 urlpatterns = [
     path("", views.performed_service_list, name="lista"),
     path("nueva/", views.performed_service_create, name="nueva"),
-    path("reservas/buscar/", views.reservation_search, name="reservas_buscar"),
+    path("clientas/buscar/", views.client_search, name="clientas_buscar"),
+    path("clientas/nueva/", views.client_create_modal, name="clienta_nueva"),
     path(
-        "reservas/<int:pk>/seleccionar/",
-        views.reservation_select,
-        name="reserva_seleccionar",
+        "clientas/<int:pk>/seleccionar/",
+        views.client_select,
+        name="clienta_seleccionar",
     ),
+    path("reservas/opciones/", views.reservation_options, name="reservas_opciones"),
     path("items/fila/", views.item_row, name="item_fila"),
     path("items/precio/", views.item_price, name="precio_item"),
     path("servicios/buscar/", views.service_search, name="servicios_buscar"),

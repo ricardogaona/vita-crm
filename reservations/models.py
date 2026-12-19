@@ -3,7 +3,6 @@ from django.utils import formats, timezone
 
 
 class StatusChoices(models.TextChoices):
-    PENDING = "pending", "Pendiente"
     CONFIRMED = "confirmed", "Confirmada"
     ATTENDED = "attended", "Atendida"
     CANCELLED = "cancelled", "Cancelada"
@@ -42,7 +41,7 @@ class Reservation(models.Model):
         "estado",
         max_length=20,
         choices=StatusChoices,
-        default=StatusChoices.PENDING,
+        default=StatusChoices.CONFIRMED,
     )
     attended_at = models.DateTimeField("atendida el", null=True, blank=True)
     notes = models.TextField("observaciones", blank=True, default="")

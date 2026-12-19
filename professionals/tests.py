@@ -7,6 +7,8 @@ from django.db import IntegrityError, transaction
 from django.test import TestCase
 from django.urls import reverse
 
+from clients.tests import form_html, input_values, option_values, selected_options
+
 from .forms import ProfessionalForm
 from .models import Professional
 
@@ -482,7 +484,7 @@ class ProfessionalViewTests(TestCase):
         self.assertIn("next=/profesionales/", response.url)
 
     def test_list_has_no_create_action(self):
-        response = self.client.get(reverse("profesionales:lista"))
+        response = self.client.get(reverse("profesionales:lista"), follow=True)
 
         self.assertNotContains(response, "Nueva profesional")
 
@@ -527,13 +529,17 @@ class ProfessionalViewTests(TestCase):
             is_active=False,
         )
 
-        found = self.client.get(reverse("profesionales:lista"), {"q": "Gomez"})
+        found = self.client.get(reverse("profesionales:lista"), {"q": "Gomez"}, follow=True)
         self.assertContains(found, "Gomez, Ana")
         self.assertContains(found, "Activa")
         self.assertContains(found, "2/1/2024")
         self.assertNotContains(found, "Beatriz")
 
-        inactive = self.client.get(reverse("profesionales:lista"), {"estado": "inactivas"})
+        inactive = self.client.get(
+            reverse("profesionales:lista"),
+            {"estado": "inactivas"},
+            follow=True,
+        )
         self.assertContains(inactive, "Inactiva")
         self.assertContains(inactive, "Beatriz")
         self.assertNotContains(inactive, "Gomez, Ana")
@@ -551,8 +557,10 @@ class ProfessionalViewTests(TestCase):
         page = self.client.get(
             reverse("profesionales:lista"),
             {"q": "Lista", "estado": "activas", "page": 2},
+            follow=True,
         )
         self.assertEqual(page.context["page_obj"].number, 2)
+        self.assertEqual(page.context["page_obj"].paginator.per_page, 10)
         self.assertContains(page, "q=Lista")
         self.assertContains(page, "estado=activas")
         self.assertContains(page, "page=1")
@@ -586,7 +594,36 @@ class ProfessionalViewTests(TestCase):
         )
         self.assertContains(with_commission, "37,50%")
         self.assertContains(response, "Esta profesional todavía no tiene servicios realizados.")
-        self.assertContains(response, reverse("profesionales:lista"))
+        self.assertContains(
+            response,
+            f'href="{reverse("profesionales:lista")}?page_size=10">Profesionales</a>',
+        )
         self.assertNotContains(response, "Editar")
         self.assertNotContains(response, "Desactivar")
         self.assertNotContains(response, "Eliminar")
+
+    def test_page_size_keeps_the_filters_and_drops_the_page(self):
+        Professional.objects.create(
+            first_name="Ana",
+            last_name="Gomez",
+            identification_number="1234567",
+            phone="+595981",
+            email="ana@example.com",
+        )
+
+        response = self.client.get(
+            reverse("profesionales:lista"),
+            {"q": "Gomez", "estado": "activas", "page": "2", "page_size": "15"},
+        )
+        mostrar = form_html(response.content, 'aria-label="Mostrar"')
+        search = form_html(response.content, 'role="search"')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(input_values(mostrar), {"q": ["Gomez"], "estado": ["activas"]})
+        self.assertEqual(option_values(mostrar), ["10", "15", "20"])
+        self.assertEqual(selected_options(mostrar), ["15"])
+        self.assertNotIn("page", input_values(mostrar))
+        self.assertEqual(input_values(search)["page_size"], ["15"])
+        self.assertEqual(input_values(search)["q"], ["Gomez"])
+        self.assertIn('value="activas" selected', search)
+        self.assertNotIn("page", input_values(search))

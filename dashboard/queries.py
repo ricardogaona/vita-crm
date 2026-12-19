@@ -57,7 +57,6 @@ SHORT_MONTHS = (
 )
 
 STATUS_COLORS = {
-    StatusChoices.PENDING: "#f59f00",
     StatusChoices.CONFIRMED: "#206bc4",
     StatusChoices.ATTENDED: "#2fb344",
     StatusChoices.CANCELLED: "#d63939",

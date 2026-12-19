@@ -21,23 +21,27 @@
           {% endif %}
           <form method="post" action="" id="attention-form" novalidate>
             {% csrf_token %}
-            <h2 class="h3">Reserva o clienta</h2>
-            <div class="mb-3">
-              <label class="form-check form-switch" for="{{ form.has_reservation.id_for_label }}">
-                {{ form.has_reservation }}
-                <span class="form-check-label">¿Tiene reserva?</span>
-              </label>
+            {% if attention %}
+              <input type="hidden" name="atencion" value="{{ attention.pk }}">
+            {% endif %}
+            {% include "components/form_field.html" with field=form.performed_at %}
+            {% include "performed_services/partials/client_picker.html" %}
+            <div id="attention-reservation-slot">
+              {% include "performed_services/partials/reservation_field.html" %}
             </div>
-            <div id="reservation-mode"{% if not has_reservation %} hidden{% endif %}>
-              {% include "performed_services/partials/reservation_picker.html" %}
-            </div>
-            <div id="client-mode"{% if has_reservation %} hidden{% endif %}>
-              {% include "reservations/partials/client_picker.html" %}
-            </div>
+            <template id="reservation-lookup-failure">
+              <div class="alert alert-danger" role="alert" data-reservation-lookup-error>
+                No se pudieron consultar las reservas.
+                <button type="button" class="btn btn-sm ms-2" data-reservation-retry>Reintentar</button>
+              </div>
+            </template>
+            {% if show_professional %}
+              {% include "components/form_field.html" with field=form.professional %}
+            {% else %}
+              {{ form.professional }}
+            {% endif %}
 
             <h2 class="h3 mt-4">Información de la atención</h2>
-            {% include "components/form_field.html" with field=form.professional %}
-            {% include "components/form_field.html" with field=form.performed_at %}
             {% include "components/form_field.html" with field=form.notes %}
 
             <h2 class="h3 mt-4">Servicios realizados</h2>
@@ -92,7 +96,7 @@
               </div>
             </div>
             <p class="form-hint">El total lo calcula el sistema al guardar. Acá es una previsualización.</p>
-            <button type="submit" class="btn btn-primary">Guardar</button>
+            <button type="submit" class="btn btn-primary" id="attention-save">Guardar</button>
           </form>
         </div>
       </div>
@@ -147,37 +151,250 @@
         }
       }
 
-      function clearReservation() {
-        if (window.resetPicker) {
-          window.resetPicker("id_reservation_search", "id_reservation", "reservation-search-results");
+      var saveButton = document.getElementById("attention-save");
+      var lookupGeneration = 0;
+      var lookupState = "ready";
+      var latestLookup = null;
+
+      function setLookupState(state) {
+        lookupState = state;
+        if (saveButton) {
+          saveButton.disabled = state !== "ready";
         }
       }
 
-      function clearClient() {
-        if (window.resetPicker) {
-          window.resetPicker("id_client_search", "id_client", "client-search-results");
+      function requestPath(event) {
+        var detail = event.detail || {};
+        var info = detail.pathInfo || {};
+        return info.requestPath || detail.path || "";
+      }
+
+      function requestVerb(event) {
+        var detail = event.detail || {};
+        var config = detail.requestConfig || {};
+        return String(config.verb || "").toLowerCase();
+      }
+
+      function lookupKind(path) {
+        if (path.indexOf("reservas/opciones") !== -1) {
+          return "options";
+        }
+        if (path.indexOf("/seleccionar/") !== -1 && path.indexOf("clientas/") !== -1) {
+          return "client";
+        }
+        if (path.indexOf("clientas/nueva") !== -1) {
+          return "client-create";
+        }
+        return "";
+      }
+
+      function currentDay() {
+        var input = document.getElementById("id_performed_at");
+        return input && input.value ? input.value.slice(0, 10) : "";
+      }
+
+      function currentClient() {
+        var input = document.getElementById("id_client");
+        return input ? input.value : "";
+      }
+
+      function responseMarker(xhr) {
+        if (!xhr || !xhr.responseText || !window.DOMParser) {
+          return null;
+        }
+        var doc = new DOMParser().parseFromString(xhr.responseText, "text/html");
+        return doc.querySelector("[data-reservation-lookup]");
+      }
+
+      function showReservationFailure() {
+        var slot = document.getElementById("attention-reservation-slot");
+        var template = document.getElementById("reservation-lookup-failure");
+        if (!slot || !template) {
+          return;
+        }
+        slot.replaceChildren(template.content.cloneNode(true));
+      }
+
+      function showClientSearchFailure() {
+        var results = document.getElementById("client-search-results");
+        var template = document.getElementById("client-search-failure");
+        if (!results || !template) {
+          return;
+        }
+        results.replaceChildren(template.content.cloneNode(true));
+        if (window.htmx) {
+          window.htmx.process(results);
         }
       }
 
-      var switchInput = document.getElementById("id_has_reservation");
-      if (switchInput) {
-        switchInput.addEventListener("change", function () {
-          var enabled = switchInput.checked;
-          var reservationMode = document.getElementById("reservation-mode");
-          var clientMode = document.getElementById("client-mode");
-          if (reservationMode) {
-            reservationMode.hidden = !enabled;
-          }
-          if (clientMode) {
-            clientMode.hidden = enabled;
-          }
-          if (enabled) {
-            clearClient();
-          } else {
-            clearReservation();
-          }
-        });
+      function discardLookup(event, lookup) {
+        event.detail.shouldSwap = false;
+        lookup.discarded = true;
       }
+
+      document.body.addEventListener("htmx:beforeRequest", function (event) {
+        var path = requestPath(event);
+        var kind = lookupKind(path);
+        var xhr = event.detail && event.detail.xhr;
+        if (!kind || !xhr) {
+          return;
+        }
+        if (kind === "client-create" && requestVerb(event) !== "post") {
+          return;
+        }
+        var clientId = currentClient();
+        if (kind === "client") {
+          var match = path.match(/clientas\/(\d+)\/seleccionar/);
+          clientId = match ? match[1] : "";
+        }
+        lookupGeneration += 1;
+        xhr._attentionLookup = {
+          kind: kind,
+          client: String(clientId),
+          day: currentDay(),
+          generation: lookupGeneration,
+          elt: event.detail.elt || event.target,
+        };
+        latestLookup = xhr._attentionLookup;
+        setLookupState("loading");
+      });
+
+      document.body.addEventListener("htmx:beforeSwap", function (event) {
+        var xhr = event.detail && event.detail.xhr;
+        var lookup = xhr && xhr._attentionLookup;
+        if (!lookup) {
+          return;
+        }
+        if (lookup.generation !== lookupGeneration) {
+          discardLookup(event, lookup);
+          return;
+        }
+        var marker = responseMarker(xhr);
+        if (!marker) {
+          if (lookup.kind !== "client-create") {
+            discardLookup(event, lookup);
+            lookup.failed = true;
+          }
+          return;
+        }
+        var responseClient = marker.getAttribute("data-client") || "";
+        var responseDay = marker.getAttribute("data-day") || "";
+        if (responseDay !== lookup.day || responseDay !== currentDay()) {
+          discardLookup(event, lookup);
+          return;
+        }
+        if (lookup.kind !== "client-create" && responseClient !== lookup.client) {
+          discardLookup(event, lookup);
+          return;
+        }
+        if (lookup.kind === "options" && responseClient !== currentClient()) {
+          discardLookup(event, lookup);
+        }
+      });
+
+      document.body.addEventListener("htmx:afterRequest", function (event) {
+        var path = requestPath(event);
+        var xhr = event.detail && event.detail.xhr;
+        if (path.indexOf("clientas/buscar") !== -1) {
+          if (xhr && xhr.status >= 400) {
+            showClientSearchFailure();
+          }
+          return;
+        }
+        var lookup = xhr && xhr._attentionLookup;
+        if (!lookup || lookup.generation !== lookupGeneration) {
+          return;
+        }
+        if (xhr.status >= 400 || lookup.failed) {
+          showReservationFailure();
+          setLookupState("failed");
+          return;
+        }
+        if (xhr.status === 0) {
+          setLookupState("loading");
+          return;
+        }
+        if (lookup.discarded) {
+          showReservationFailure();
+          setLookupState("failed");
+          return;
+        }
+        setLookupState("ready");
+      });
+
+      function onLookupTransportError(event) {
+        var path = requestPath(event);
+        if (path.indexOf("clientas/buscar") !== -1) {
+          showClientSearchFailure();
+          return;
+        }
+        var xhr = event.detail && event.detail.xhr;
+        var lookup = xhr && xhr._attentionLookup;
+        if (!lookup || lookup.generation !== lookupGeneration) {
+          return;
+        }
+        showReservationFailure();
+        setLookupState("failed");
+      }
+
+      document.body.addEventListener("htmx:sendError", onLookupTransportError);
+      document.body.addEventListener("htmx:timeout", onLookupTransportError);
+
+      document.addEventListener("click", function (event) {
+        var reservationRetry = event.target.closest("[data-reservation-retry]");
+        if (reservationRetry) {
+          var last = latestLookup;
+          if (last && last.kind === "client" && last.elt && document.body.contains(last.elt)) {
+            last.elt.click();
+            return;
+          }
+          var performed = document.getElementById("id_performed_at");
+          if (performed && window.htmx) {
+            window.htmx.trigger(performed, "change");
+          }
+        }
+      });
+
+      form.addEventListener("submit", function (event) {
+        if (lookupState !== "ready") {
+          event.preventDefault();
+        }
+      });
+
+      var performedAt = document.getElementById("id_performed_at");
+      if (performedAt) {
+        performedAt.dataset.day = (performedAt.value || "").slice(0, 10);
+      }
+      document.body.addEventListener("htmx:configRequest", function (event) {
+        var path = (event.detail && event.detail.path) || "";
+        if (path.indexOf("reservas/opciones") === -1) {
+          return;
+        }
+        var input = document.getElementById("id_performed_at");
+        if (!input) {
+          return;
+        }
+        var day = (input.value || "").slice(0, 10);
+        var sameDay = !!input.dataset.day && day === input.dataset.day;
+        if (sameDay) {
+          event.detail.parameters.conservar = "1";
+        } else {
+          delete event.detail.parameters.conservar;
+        }
+        input.dataset.day = day;
+      });
+
+      form.addEventListener("click", function (event) {
+        var clearClient = event.target.closest("[data-picker-clear][data-picker-hidden='id_client']");
+        if (clearClient) {
+          lookupGeneration += 1;
+          setLookupState("ready");
+          var slot = document.getElementById("attention-reservation-slot");
+          if (slot) {
+            slot.replaceChildren();
+          }
+        }
+      });
 
       form.addEventListener("click", function (event) {
         var clearButton = event.target.closest("[data-picker-clear]");

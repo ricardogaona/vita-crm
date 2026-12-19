@@ -1,0 +1,11 @@
+<button
+  type="button"
+  class="list-group-item list-group-item-action"
+  hx-get="{% url 'atenciones:clienta_nueva' %}"
+  hx-target="#new-client-modal-body"
+  hx-swap="innerHTML"
+  data-bs-toggle="modal"
+  data-bs-target="#new-client-modal"
+>
+  + Crear nueva clienta
+</button>

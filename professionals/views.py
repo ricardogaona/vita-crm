@@ -1,13 +1,12 @@
 from django.contrib import messages
-from django.core.paginator import Paginator
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_http_methods, require_POST
 
+from ui.lists import default_list_url, paginate
+
 from .forms import ProfessionalForm
 from .models import Professional
-
-PAGE_SIZE = 25
 
 
 def _page(title, description, breadcrumbs):
@@ -48,7 +47,9 @@ def professional_list(request):
     if status not in {"activas", "inactivas"}:
         status = ""
     professionals = Professional.objects.search(query).by_status(status)
-    page_obj = Paginator(professionals, PAGE_SIZE).get_page(request.GET.get("page"))
+    page_obj, response = paginate(request, professionals)
+    if response is not None:
+        return response
     context = _page(
         "Profesionales",
         "Listado de profesionales.",
@@ -75,11 +76,11 @@ def professional_create(request):
         "Nueva profesional",
         "Nombre, apellido, documento, teléfono y correo son obligatorios.",
         [
-            {"label": "Profesionales", "url": reverse("profesionales:lista")},
+            {"label": "Profesionales", "url": default_list_url("profesionales:lista")},
             {"label": "Nueva"},
         ],
     )
-    context.update({"form": form, "cancel_url": reverse("profesionales:lista")})
+    context.update({"form": form, "cancel_url": default_list_url("profesionales:lista")})
     return render(request, "professionals/form.html", context)
 
 
@@ -90,7 +91,7 @@ def professional_detail(request, pk):
         str(professional),
         "Datos de la profesional.",
         [
-            {"label": "Profesionales", "url": reverse("profesionales:lista")},
+            {"label": "Profesionales", "url": default_list_url("profesionales:lista")},
             {"label": str(professional)},
         ],
     )
@@ -115,7 +116,7 @@ def professional_edit(request, pk):
         f"Editar {professional}",
         "Los cambios quedan en la ficha. Desmarcar Activa no borra el historial.",
         [
-            {"label": "Profesionales", "url": reverse("profesionales:lista")},
+            {"label": "Profesionales", "url": default_list_url("profesionales:lista")},
             {
                 "label": str(professional),
                 "url": reverse("profesionales:detalle", kwargs={"pk": professional.pk}),
@@ -155,4 +156,4 @@ def professional_delete(request, pk):
     name = str(professional)
     professional.delete()
     messages.success(request, f"Se eliminó a {name}.")
-    return redirect("profesionales:lista")
+    return redirect(default_list_url("profesionales:lista"))

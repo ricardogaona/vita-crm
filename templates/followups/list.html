@@ -1,0 +1,107 @@
+{% extends "layouts/dashboard.html" %}
+
+{% block title %}Seguimiento · Vita CRM{% endblock %}
+
+{% block dashboard_content %}
+  <div class="card">
+    <div class="card-header">
+      <form method="get" action="{{ request.path }}" aria-label="Estado" class="d-flex align-items-center gap-2 mb-0">
+        <input type="hidden" name="page_size" value="{{ page_obj.paginator.per_page }}">
+        <label class="mb-0" for="estado-seguimiento">Estado</label>
+        <select id="estado-seguimiento" name="estado" class="form-select w-auto">
+          <option value="pendiente"{% if not contactada %} selected{% endif %}>Pendientes</option>
+          <option value="contactada"{% if contactada %} selected{% endif %}>Contactadas</option>
+        </select>
+      </form>
+    </div>
+    {% if page_obj.object_list %}
+      <div class="table-responsive">
+        <table class="table table-vcenter card-table">
+          <thead>
+            <tr>
+              <th scope="col">Clienta</th>
+              <th scope="col">Teléfono</th>
+              <th scope="col">Fecha</th>
+              {% if contactada %}
+                <th scope="col">Contacto</th>
+              {% endif %}
+              <th scope="col">Acciones</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for client in page_obj %}
+              <tr>
+                <td>{{ client.last_name }}, {{ client.first_name }}</td>
+                <td>{{ client.phone|default:"—" }}</td>
+                <td>{{ client.latest_on|date:"j/n/Y" }}</td>
+                {% if contactada %}
+                  <td>{{ client.contacto_at|date:"j/n/Y H:i" }} {{ client.contacto_username }}</td>
+                {% endif %}
+                <td>
+                  <div class="btn-list flex-nowrap">
+                    {% if client.whatsapp_url and not contactada %}
+                      <a class="btn btn-sm" href="{{ client.whatsapp_url }}">
+                        <i class="ti ti-brand-whatsapp" aria-hidden="true"></i>
+                        Abrir Whatsapp
+                      </a>
+                    {% endif %}
+                    <form id="seguimiento-accion-{{ client.pk }}" method="post" action="{% if contactada %}{% url 'seguimiento:quitar' client.pk %}{% else %}{% url 'seguimiento:marcar' client.pk %}{% endif %}">
+                      {% csrf_token %}
+                      {% if request.GET.estado %}
+                        <input type="hidden" name="estado" value="{{ request.GET.estado }}">
+                      {% endif %}
+                      <input type="hidden" name="page_size" value="{{ page_obj.paginator.per_page }}">
+                      <button
+                        type="button"
+                        class="btn btn-sm"
+                        data-bs-toggle="modal"
+                        data-bs-target="#seguimiento-confirm-modal"
+                        data-confirm-form="seguimiento-accion-{{ client.pk }}"
+                        data-confirm-title="{% if contactada %}Quitar contacto{% else %}Marcar contactada{% endif %}"
+                        data-confirm-message="{% if contactada %}¿Quitar el contacto de {{ client.last_name }}, {{ client.first_name }}?{% else %}¿Registrar el contacto de {{ client.last_name }}, {{ client.first_name }}?{% endif %}"
+                      >
+                        {% if not contactada %}
+                          <i class="ti ti-check" aria-hidden="true"></i>
+                        {% endif %}
+                        {% if contactada %}Quitar contacto{% else %}Marcar contactada{% endif %}
+                      </button>
+                    </form>
+                  </div>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <div class="card-footer d-flex align-items-center justify-content-center gap-3">
+        {% include "components/page_size.html" %}
+        {% include "components/pagination.html" %}
+      </div>
+      <div class="modal modal-blur fade" id="seguimiento-confirm-modal" tabindex="-1" aria-labelledby="seguimiento-confirm-modal-title" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered" role="document">
+          <div class="modal-content">
+            <div class="modal-header">
+              <h2 class="modal-title" id="seguimiento-confirm-modal-title">{% if contactada %}Quitar contacto{% else %}Marcar contactada{% endif %}</h2>
+              <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <div class="modal-body">
+              <p class="mb-0" id="seguimiento-confirm-modal-message">{% if contactada %}¿Quitar el contacto de esta clienta?{% else %}¿Registrar el contacto de esta clienta?{% endif %}</p>
+            </div>
+            <div class="modal-footer">
+              <button type="button" class="btn" data-bs-dismiss="modal">Cancelar</button>
+              <button type="button" class="btn btn-primary" data-confirm-submit>Confirmar</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    {% else %}
+      <div class="card-body">
+        {% if contactada %}
+          {% include "components/empty_state.html" with title="Sin contactadas" message="No hay clientas contactadas en este seguimiento." icon="ti-message" %}
+        {% else %}
+          {% include "components/empty_state.html" with title="Sin pendientes" message="No hay clientas pendientes de seguimiento." icon="ti-message" %}
+        {% endif %}
+      </div>
+    {% endif %}
+  </div>
+{% endblock %}

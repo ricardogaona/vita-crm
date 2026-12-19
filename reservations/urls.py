@@ -7,6 +7,7 @@ app_name = "reservas"
 urlpatterns = [
     path("", views.reservation_list, name="lista"),
     path("nueva/", views.reservation_create, name="nueva"),
+    path("calendario/", views.reservation_calendar, name="calendario"),
     path("clientas/buscar/", views.client_search, name="clientas_buscar"),
     path("clientas/nueva/", views.client_create_modal, name="clienta_nueva"),
     path("clientas/<int:pk>/seleccionar/", views.client_select, name="clienta_seleccionar"),

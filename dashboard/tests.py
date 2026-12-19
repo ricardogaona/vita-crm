@@ -318,7 +318,7 @@ class DashboardQueryTests(TestCase):
         Reservation.objects.create(
             client=self.other_client,
             scheduled_at=self.end,
-            status=StatusChoices.PENDING,
+            status=StatusChoices.CANCELLED,
         )
         make_attention(self.client_record, self.professional, at(2026, 3, 2))
 
@@ -326,10 +326,10 @@ class DashboardQueryTests(TestCase):
 
         self.assertEqual(
             chart["labels"],
-            ["Pendiente", "Confirmada", "Atendida", "Cancelada", "Ausente"],
+            ["Confirmada", "Atendida", "Cancelada", "Ausente"],
         )
-        self.assertEqual(chart["values"], [0, 1, 0, 0, 0])
-        self.assertEqual(len(chart["colors"]), 5)
+        self.assertEqual(chart["values"], [1, 0, 0, 0])
+        self.assertEqual(len(chart["colors"]), 4)
 
     def test_recent_attentions_keep_ten_and_prefetch_relations(self):
         first = make_client(first_name="Nora", last_name="Excluida")
@@ -399,7 +399,10 @@ class DashboardViewTests(TestCase):
         self.assertContains(response, "—")
         self.assertContains(response, "Sin datos para el período seleccionado")
         self.assertContains(response, "No se registraron atenciones en este período")
-        self.assertContains(response, reverse("atenciones:lista"))
+        self.assertContains(
+            response,
+            f'<a href="{reverse("atenciones:lista")}?page_size=10">Ver todas</a>',
+        )
         self.assertContains(response, 'aria-current="page"')
 
     def test_custom_period_filters_performed_services_and_rejects_an_inverted_range(self):
@@ -455,11 +458,11 @@ class DashboardViewTests(TestCase):
 
         self.assertIsNone(charts["evolution"])
         self.assertIsNone(charts["split"])
-        self.assertEqual(charts["statuses"]["values"], [0, 0, 1, 0, 0])
+        self.assertEqual(charts["statuses"]["values"], [0, 1, 0, 0])
         self.assertContains(response, "No se registraron atenciones en este período")
         self.assertContains(response, "Estados de las reservas")
         payload = chart_payload(
             midnight(date(2026, 1, 1)),
             midnight(date(2026, 2, 1)),
         )
-        self.assertEqual(payload["statuses"]["labels"][2], "Atendida")
+        self.assertEqual(payload["statuses"]["labels"][1], "Atendida")

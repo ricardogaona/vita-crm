@@ -3,6 +3,7 @@
 {% block title %}Reservas · Vita CRM{% endblock %}
 
 {% block page_actions %}
+  <a class="btn" href="{% url 'reservas:calendario' %}">Calendario</a>
   <a class="btn btn-primary" href="{% url 'reservas:nueva' %}">
     <i class="ti ti-plus" aria-hidden="true"></i>
     Nueva reserva
@@ -13,6 +14,7 @@
   <div class="card">
     <div class="card-header">
       <form method="get" action="{% url 'reservas:lista' %}" role="search">
+        <input type="hidden" name="page_size" value="{{ page_obj.paginator.per_page }}">
         <div class="row g-2">
           <div class="col-md">
             <input
@@ -71,8 +73,6 @@
                     <span class="badge bg-blue-lt">{{ reservation.get_status_display }}</span>
                   {% elif reservation.status == "cancelled" or reservation.status == "no_show" %}
                     <span class="badge bg-secondary-lt">{{ reservation.get_status_display }}</span>
-                  {% else %}
-                    <span class="badge bg-yellow-lt">{{ reservation.get_status_display }}</span>
                   {% endif %}
                 </td>
               </tr>
@@ -80,7 +80,8 @@
           </tbody>
         </table>
       </div>
-      <div class="card-footer d-flex justify-content-center">
+      <div class="card-footer d-flex align-items-center justify-content-center gap-3">
+        {% include "components/page_size.html" %}
         {% include "components/pagination.html" %}
       </div>
     {% else %}

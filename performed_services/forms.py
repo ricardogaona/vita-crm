@@ -1,10 +1,12 @@
 from django import forms
 from django.db.models import Q
 from django.forms.models import BaseInlineFormSet, inlineformset_factory
+from django.urls import reverse
+from django.utils import timezone
 
 from clients.models import Client
 from professionals.models import Professional
-from reservations.models import Reservation
+from reservations.models import Reservation, StatusChoices
 from services.models import Service
 from ui.forms import TablerModelForm
 
@@ -14,9 +16,14 @@ from .models import (
     PerformedService,
     PerformedServiceItem,
 )
+from .scheduling import BUENOS_AIRES, attention_day, eligible_reservations, parse_performed_at
 
 RESERVATION_REQUIRED = "Indicá la reserva."
 RESERVATION_TAKEN = "Esa reserva ya tiene una atención."
+OTHER_CLIENT = "Esa reserva es de otra clienta."
+OTHER_DAY = "Esa reserva es de otro día."
+NOT_CONFIRMED = "Esa reserva no está confirmada."
+FUTURE_DATE = "La fecha no puede ser posterior a hoy."
 CLIENT_REQUIRED = "Indicá la clienta."
 PROFESSIONAL_REQUIRED = "Indicá la profesional."
 PERFORMED_AT_REQUIRED = "Indicá la fecha y hora de la atención."
@@ -34,12 +41,6 @@ class PerformedServiceDateTimeInput(forms.DateTimeInput):
 
 
 class PerformedServiceForm(TablerModelForm):
-    has_reservation = forms.BooleanField(
-        required=False,
-        label="¿Tiene reserva?",
-        initial=True,
-    )
-
     class Meta:
         model = PerformedService
         fields = (
@@ -60,7 +61,10 @@ class PerformedServiceForm(TablerModelForm):
         }
         error_messages = {
             "reservation": {"invalid_choice": "Elegí una reserva válida."},
-            "client": {"invalid_choice": "Elegí una clienta válida."},
+            "client": {
+                "required": CLIENT_REQUIRED,
+                "invalid_choice": "Elegí una clienta válida.",
+            },
             "professional": {
                 "required": PROFESSIONAL_REQUIRED,
                 "invalid_choice": "Elegí una profesional válida.",
@@ -86,64 +90,154 @@ class PerformedServiceForm(TablerModelForm):
         }
 
     def __init__(self, *args, **kwargs):
+        # El estilo del mixin valida el formulario durante super() y llama a clean().
+        self.show_professional = self._should_show_professional(kwargs.get("instance"))
         super().__init__(*args, **kwargs)
         performed_at = self.fields["performed_at"]
         performed_at.input_formats = DATETIME_INPUT_FORMATS
         performed_at.widget.format = DATETIME_FORMAT
+        performed_at.widget.attrs.update(
+            {
+                "hx-get": reverse("atenciones:reservas_opciones"),
+                "hx-trigger": "change",
+                "hx-target": "#attention-reservation-slot",
+                "hx-swap": "innerHTML",
+                "hx-include": "#id_client,#id_reservation,[name=atencion]",
+                "hx-disabled-elt": "#attention-save",
+                "hx-sync": "#attention-reservation-slot:replace",
+            }
+        )
+        if not self.is_bound and not self.instance.pk:
+            now = timezone.localtime(timezone.now(), BUENOS_AIRES).replace(
+                second=0,
+                microsecond=0,
+            )
+            performed_at.initial = now
+            self.initial["performed_at"] = now
         self.fields["additional_charge_gs"].initial = 0
-        self.fields["client"].required = False
         self.fields["client"].queryset = Client.objects.all()
         self.fields["reservation"].required = False
-        reservation_filter = Q(performed_service__isnull=True)
-        if self.instance.pk and self.instance.reservation_id:
-            reservation_filter |= Q(pk=self.instance.reservation_id)
-        self.fields["reservation"].queryset = Reservation.objects.filter(reservation_filter)
-        professionals = Professional.objects.filter(is_active=True)
-        if self.instance.pk and self.instance.professional_id:
-            professionals = Professional.objects.filter(
-                Q(is_active=True) | Q(pk=self.instance.professional_id)
-            )
-        self.fields["professional"].queryset = professionals
-        self.fields["professional"].empty_label = "Elegí una profesional"
-        if self.instance.pk:
-            self.fields["has_reservation"].initial = bool(self.instance.reservation_id)
-        else:
-            self.fields["has_reservation"].initial = True
+        self.fields["reservation"].queryset = Reservation.objects.all()
+        self._configure_professional()
+        client, day = self._client_and_day()
+        attention = self.instance if self.instance.pk else None
+        self.eligible_reservations = eligible_reservations(client, day, attention)
+        self.selected_reservation = self._selected_reservation(self.eligible_reservations)
         # El estilo consulta los errores y valida antes de estos ajustes.
         self._errors = None
 
+    @staticmethod
+    def _should_show_professional(instance):
+        active = Professional.objects.filter(is_active=True)
+        count = active.count()
+        if instance is not None and instance.pk:
+            only_active_is_saved = (
+                count == 1 and active.filter(pk=instance.professional_id).exists()
+            )
+            return not only_active_is_saved
+        return count != 1
+
+    def _configure_professional(self):
+        active = Professional.objects.filter(is_active=True)
+        count = active.count()
+        current_id = self.instance.professional_id if self.instance.pk else None
+        self.show_professional = self._should_show_professional(self.instance)
+        professionals = active
+        if current_id:
+            professionals = Professional.objects.filter(Q(is_active=True) | Q(pk=current_id))
+        field = self.fields["professional"]
+        field.queryset = professionals
+        field.empty_label = "Elegí una profesional"
+        if not self.show_professional and count == 1:
+            field.required = False
+            field.widget = forms.HiddenInput()
+            assigned = active.get().pk
+            field.initial = assigned
+            self.initial["professional"] = assigned
+
+    def _client_and_day(self):
+        if self.is_bound:
+            raw_client = self.data.get("client")
+            client = None
+            if raw_client and str(raw_client).isdigit():
+                client = Client.objects.filter(pk=int(raw_client)).first()
+            performed = parse_performed_at(self.data.get("performed_at"))
+            return client, attention_day(performed) if performed else None
+        if self.instance.pk:
+            return self.instance.client, attention_day(self.instance.performed_at)
+        return None, None
+
+    def _selected_reservation(self, eligible):
+        if self.is_bound:
+            raw = self.data.get("reservation")
+            if raw and str(raw).isdigit():
+                return eligible.filter(pk=int(raw)).first()
+            return None
+        if self.instance.pk and self.instance.reservation_id:
+            current = eligible.filter(pk=self.instance.reservation_id).first()
+            if current is not None:
+                return current
+        if eligible.count() == 1:
+            return eligible.first()
+        return None
+
     def clean(self):
         cleaned = super().clean()
-        if cleaned.get("has_reservation"):
-            if "reservation" not in self.errors and not cleaned.get("reservation"):
-                self.add_error("reservation", RESERVATION_REQUIRED)
-            reservation = cleaned.get("reservation")
-            if reservation is not None:
-                taken = PerformedService.objects.filter(reservation=reservation)
-                if self.instance.pk:
-                    taken = taken.exclude(pk=self.instance.pk)
-                if taken.exists():
-                    self.add_error("reservation", RESERVATION_TAKEN)
-                else:
-                    cleaned["client"] = reservation.client
-        else:
-            cleaned["reservation"] = None
-            if "client" not in self.errors and not cleaned.get("client"):
-                self.add_error("client", CLIENT_REQUIRED)
+        performed_at = cleaned.get("performed_at")
+        today = timezone.now().astimezone(BUENOS_AIRES).date()
+        if performed_at and attention_day(performed_at) > today:
+            self.add_error("performed_at", FUTURE_DATE)
+        if not self.show_professional:
+            active = Professional.objects.filter(is_active=True)
+            if active.count() == 1:
+                cleaned["professional"] = active.get()
         professional = cleaned.get("professional")
-        if professional and not professional.is_active:
+        if not Professional.objects.filter(is_active=True).exists():
+            self.add_error("professional", INACTIVE_PROFESSIONAL)
+        elif professional and not professional.is_active:
             if not self.instance.pk or self.instance.professional_id != professional.pk:
                 self.add_error("professional", INACTIVE_PROFESSIONAL)
+        client = cleaned.get("client")
+        reservation = cleaned.get("reservation")
+        day = attention_day(performed_at) if performed_at else None
+        attention = self.instance if self.instance.pk else None
+        if reservation is None:
+            has_choice = (
+                client is not None
+                and day is not None
+                and eligible_reservations(client, day, attention).exists()
+            )
+            if has_choice:
+                self.add_error("reservation", RESERVATION_REQUIRED)
+            return cleaned
+        if client is not None and reservation.client_id != client.pk:
+            self.add_error("reservation", OTHER_CLIENT)
+        if performed_at is not None and attention_day(reservation.scheduled_at) != day:
+            self.add_error("reservation", OTHER_DAY)
+        own = bool(self.instance.pk and reservation.pk == self.instance.reservation_id)
+        taken = PerformedService.objects.filter(reservation=reservation)
+        if self.instance.pk:
+            taken = taken.exclude(pk=self.instance.pk)
+        if taken.exists():
+            self.add_error("reservation", RESERVATION_TAKEN)
+        elif reservation.status != StatusChoices.CONFIRMED and not own:
+            self.add_error("reservation", NOT_CONFIRMED)
+        if "reservation" not in self.errors:
+            cleaned["client"] = reservation.client
         return cleaned
 
     def save(self, commit=True):
         instance = super().save(commit=False)
-        if self.cleaned_data.get("has_reservation"):
-            instance.reservation = self.cleaned_data["reservation"]
-            instance.client = instance.reservation.client
+        reservation = self.cleaned_data.get("reservation")
+        if reservation is not None:
+            instance.reservation = reservation
+            instance.client = reservation.client
         else:
             instance.reservation = None
             instance.client = self.cleaned_data["client"]
+        professional = self.cleaned_data.get("professional")
+        if professional is not None:
+            instance.professional = professional
         if commit:
             instance.save()
         return instance
