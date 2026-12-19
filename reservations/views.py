@@ -1,6 +1,6 @@
 from calendar import Calendar, monthrange
 from collections import defaultdict
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from urllib.parse import parse_qs, quote, urlencode, urlsplit
 
 from django.contrib import messages
@@ -82,9 +82,31 @@ def _shift_month(day, offset):
     return date(year, month, min(day.day, last_day))
 
 
-def _month_url(day):
-    query = urlencode((("vista", "mes"), ("fecha", day.isoformat())))
+def _calendar_url(vista, day):
+    query = urlencode((("vista", vista), ("fecha", day.isoformat())))
     return f"{reverse('reservas:calendario')}?{query}"
+
+
+def _month_url(day):
+    return _calendar_url("mes", day)
+
+
+def _week_bounds(day):
+    monday = day - timedelta(days=day.weekday())
+    return monday, monday + timedelta(days=6)
+
+
+def _week_label(start, end):
+    start_month = MONTH_NAMES[start.month].lower()
+    end_month = MONTH_NAMES[end.month].lower()
+    if start.year == end.year and start.month == end.month:
+        return f"{start.day}–{end.day} de {start_month} de {start.year}"
+    if start.year == end.year:
+        return f"{start.day} de {start_month} – {end.day} de {end_month} de {start.year}"
+    return (
+        f"{start.day} de {start_month} de {start.year} – "
+        f"{end.day} de {end_month} de {end.year}"
+    )
 
 
 def _calendar_return_path(raw):
@@ -115,6 +137,47 @@ def _calendar_return_path(raw):
     return f"{path}?{urlencode(params)}"
 
 
+def _calendar_reservations(start, end):
+    return (
+        Reservation.objects.select_related("client")
+        .filter(
+            status__in=CALENDAR_STATUSES,
+            scheduled_at__date__gte=start,
+            scheduled_at__date__lte=end,
+        )
+        .order_by("scheduled_at", "pk")
+    )
+
+
+def _calendar_entry(reservation, return_path):
+    detail = reverse("reservas:detalle", kwargs={"pk": reservation.pk})
+    return {
+        "reservation": reservation,
+        "href": f"{detail}?volver={return_path}",
+    }
+
+
+def _calendar_page(description):
+    return _page(
+        "Calendario",
+        description,
+        [
+            {"label": "Reservas", "url": default_list_url("reservas:lista")},
+            {"label": "Calendario"},
+        ],
+    )
+
+
+def _period_links(vista, reference, today, previous, following):
+    return {
+        "month_url": _calendar_url("mes", reference),
+        "week_url": _calendar_url("semana", reference),
+        "previous_url": _calendar_url(vista, previous),
+        "next_url": _calendar_url(vista, following),
+        "today_url": _calendar_url(vista, today),
+    }
+
+
 def _month_grid(reference, today, weeks, reservations):
     by_day = defaultdict(list)
     for reservation in reservations:
@@ -124,22 +187,16 @@ def _month_grid(reference, today, weeks, reservations):
     days = []
     for week in weeks:
         for day in week:
-            entries = []
-            for reservation in by_day.get(day, []):
-                detail = reverse("reservas:detalle", kwargs={"pk": reservation.pk})
-                entries.append(
-                    {
-                        "reservation": reservation,
-                        "href": f"{detail}?volver={return_path}",
-                    }
-                )
             days.append(
                 {
                     "iso": day.isoformat(),
                     "number": day.day,
                     "outside": day.month != reference.month,
                     "is_today": day == today,
-                    "reservations": entries,
+                    "reservations": [
+                        _calendar_entry(reservation, return_path)
+                        for reservation in by_day.get(day, [])
+                    ],
                 }
             )
     return days
@@ -188,39 +245,105 @@ def reservation_list(request):
     return render(request, "reservations/list.html", context)
 
 
-@require_GET
-def reservation_calendar(request):
-    # Semana y día llegan después. Una vista ausente o desconocida abre el mes.
-    today = timezone.localdate()
-    reference = _parse_date(request.GET.get("fecha"))[0] or today
-    weeks = Calendar(firstweekday=0).monthdatescalendar(reference.year, reference.month)
-    first, last = weeks[0][0], weeks[-1][-1]
-    reservations = (
-        Reservation.objects.select_related("client")
-        .filter(
-            status__in=CALENDAR_STATUSES,
-            scheduled_at__date__gte=first,
-            scheduled_at__date__lte=last,
+def _week_rows(days, reservations, return_path):
+    by_slot = defaultdict(list)
+    first_hour = None
+    last_hour = None
+    for reservation in reservations:
+        local = timezone.localtime(reservation.scheduled_at)
+        hour = local.hour
+        first_hour = hour if first_hour is None else min(first_hour, hour)
+        last_hour = hour if last_hour is None else max(last_hour, hour)
+        by_slot[(local.date(), hour)].append(reservation)
+    if first_hour is None:
+        return []
+    rows = []
+    for hour in range(first_hour, last_hour + 1):
+        cells = []
+        for day in days:
+            cells.append(
+                {
+                    "reservations": [
+                        _calendar_entry(reservation, return_path)
+                        for reservation in by_slot.get((day["date"], hour), [])
+                    ]
+                }
+            )
+        rows.append({"hour": f"{hour:02d}", "label": f"{hour:02d}:00", "cells": cells})
+    return rows
+
+
+def _reservation_week(request, reference, today):
+    start, end = _week_bounds(reference)
+    days = []
+    for offset in range(7):
+        day = start + timedelta(days=offset)
+        days.append(
+            {
+                "date": day,
+                "iso": day.isoformat(),
+                "number": day.day,
+                "weekday": WEEKDAY_NAMES[offset],
+                "is_today": day == today,
+            }
         )
-        .order_by("scheduled_at", "pk")
-    )
-    context = _page(
-        "Calendario",
-        "Reservas confirmadas y atendidas del mes.",
-        [
-            {"label": "Reservas", "url": default_list_url("reservas:lista")},
-            {"label": "Calendario"},
-        ],
-    )
+    context = _calendar_page("Reservas confirmadas y atendidas de la semana.")
     context.update(
         {
-            "month_label": f"{MONTH_NAMES[reference.month]} {reference.year}",
-            "weekday_names": WEEKDAY_NAMES,
-            "days": _month_grid(reference, today, weeks, reservations),
-            "previous_url": _month_url(_shift_month(reference, -1)),
-            "next_url": _month_url(_shift_month(reference, 1)),
-            "today_url": _month_url(today),
+            "vista": "semana",
+            "period_label": _week_label(start, end),
+            "days": days,
+            "hour_rows": _week_rows(
+                days,
+                _calendar_reservations(start, end),
+                quote(_calendar_url("semana", reference), safe=""),
+            ),
         }
+    )
+    context.update(
+        _period_links(
+            "semana",
+            reference,
+            today,
+            reference - timedelta(days=7),
+            reference + timedelta(days=7),
+        )
+    )
+    return render(request, "reservations/calendar.html", context)
+
+
+@require_GET
+def reservation_calendar(request):
+    # El día llega después. Una vista ausente o desconocida abre el mes.
+    # Una fecha ausente o inválida abre el mes de hoy, aunque la vista sea válida.
+    today = timezone.localdate()
+    reference = _parse_date(request.GET.get("fecha"))[0]
+    if reference is not None and (request.GET.get("vista") or "").strip() == "semana":
+        return _reservation_week(request, reference, today)
+    reference = reference or today
+    weeks = Calendar(firstweekday=0).monthdatescalendar(reference.year, reference.month)
+    first, last = weeks[0][0], weeks[-1][-1]
+    context = _calendar_page("Reservas confirmadas y atendidas del mes.")
+    context.update(
+        {
+            "period_label": f"{MONTH_NAMES[reference.month]} {reference.year}",
+            "weekday_names": WEEKDAY_NAMES,
+            "days": _month_grid(
+                reference,
+                today,
+                weeks,
+                _calendar_reservations(first, last),
+            ),
+        }
+    )
+    context.update(
+        _period_links(
+            "mes",
+            reference,
+            today,
+            _shift_month(reference, -1),
+            _shift_month(reference, 1),
+        )
     )
     return render(request, "reservations/calendar.html", context)
 

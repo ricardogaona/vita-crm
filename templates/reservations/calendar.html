@@ -9,13 +9,55 @@
 {% block dashboard_content %}
   <div class="card">
     <div class="card-header">
-      <h3 class="card-title mb-0">{{ month_label }}</h3>
+      <div class="btn-list me-3">
+        <a class="btn btn-sm{% if vista != 'semana' %} active{% endif %}" href="{{ month_url }}"{% if vista != 'semana' %} aria-current="page"{% endif %}>Mes</a>
+        <a class="btn btn-sm{% if vista == 'semana' %} active{% endif %}" href="{{ week_url }}"{% if vista == 'semana' %} aria-current="page"{% endif %}>Semana</a>
+      </div>
+      <h3 class="card-title mb-0">{{ period_label }}</h3>
       <div class="card-actions btn-list">
         <a class="btn btn-sm" href="{{ previous_url }}">Anterior</a>
         <a class="btn btn-sm" href="{{ today_url }}">Hoy</a>
         <a class="btn btn-sm" href="{{ next_url }}">Siguiente</a>
       </div>
     </div>
+    {% if vista == "semana" %}
+      <div class="overflow-x-auto">
+        <table class="calendar-week">
+          <thead>
+            <tr>
+              <th></th>
+              {% for day in days %}
+                <th id="dia-{{ day.iso }}">
+                  <div class="small fw-semibold text-secondary">{{ day.weekday }}</div>
+                  <div class="calendar-day-number fw-semibold"{% if day.is_today %} aria-current="date"{% endif %}>{{ day.number }}</div>
+                </th>
+              {% endfor %}
+            </tr>
+          </thead>
+          {% if hour_rows %}
+          <tbody>
+            {% for row in hour_rows %}
+              <tr id="hora-{{ row.hour }}">
+                <th scope="row">{{ row.label }}</th>
+                {% for cell in row.cells %}
+                  <td>
+                    {% for item in cell.reservations %}
+                      {% include "reservations/partials/calendar_reservation.html" %}
+                    {% endfor %}
+                  </td>
+                {% endfor %}
+              </tr>
+            {% endfor %}
+          </tbody>
+          {% endif %}
+        </table>
+      </div>
+      {% if not hour_rows %}
+        <div class="card-body">
+          <p class="text-secondary mb-0">No hay reservas esta semana.</p>
+        </div>
+      {% endif %}
+    {% else %}
     <div class="overflow-x-auto">
       <div class="calendar-month">
         {% for name in weekday_names %}
@@ -25,19 +67,12 @@
           <div id="dia-{{ day.iso }}" class="calendar-day{% if day.outside %} bg-gray-100 text-secondary{% endif %}">
             <div class="calendar-day-number fw-semibold"{% if day.is_today %} aria-current="date"{% endif %}>{{ day.number }}</div>
             {% for item in day.reservations %}
-              <a class="d-flex flex-wrap align-items-baseline gap-1 mt-1 small text-body text-decoration-none" href="{{ item.href }}">
-                <span>{{ item.reservation.scheduled_at|date:"H:i" }}</span>
-                <span>{{ item.reservation.client }}</span>
-                {% if item.reservation.status == "attended" %}
-                  <span class="badge bg-success-lt">{{ item.reservation.get_status_display }}</span>
-                {% elif item.reservation.status == "confirmed" %}
-                  <span class="badge bg-blue-lt">{{ item.reservation.get_status_display }}</span>
-                {% endif %}
-              </a>
+              {% include "reservations/partials/calendar_reservation.html" %}
             {% endfor %}
           </div>
         {% endfor %}
       </div>
     </div>
+    {% endif %}
   </div>
 {% endblock %}

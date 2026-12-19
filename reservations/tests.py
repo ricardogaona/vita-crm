@@ -639,6 +639,15 @@ class ReservationCalendarTests(TestCase):
         fragment = fragment.split("</main>", 1)[0]
         return fragment
 
+    def _hour_row(self, response, hour):
+        html = response.content.decode()
+        marker = f'id="hora-{hour}"'
+        self.assertIn(marker, html)
+        return html.split(marker, 1)[1].split("</tr>", 1)[0]
+
+    def _week_cells(self, response, hour):
+        return self._hour_row(response, hour).split("<td")[1:]
+
     def _crumbs(self, response):
         html = response.content.decode()
         return html.split('aria-label="Migas de pan"', 1)[1].split("</nav>", 1)[0]
@@ -852,6 +861,8 @@ class ReservationCalendarTests(TestCase):
             {"fecha": "ayer"},
             {"vista": "mes", "fecha": "2026-13-40"},
             {"vista": "agenda", "fecha": "no"},
+            {"vista": "semana", "fecha": "2026-02-31"},
+            {"vista": "semana"},
         ):
             opened = self.client.get(reverse("reservas:calendario"), params)
             self.assertContains(opened, "Diciembre 2026")
@@ -955,6 +966,282 @@ class ReservationCalendarTests(TestCase):
         self.assertNotIn("00:30", late)
         self.assertIn("00:30", early)
         self.assertNotIn("23:30", early)
+
+    def test_week_runs_monday_to_sunday_around_the_reference_date(self):
+        response = self.client.get(
+            reverse("reservas:calendario"),
+            {"vista": "semana", "fecha": "2026-12-18"},
+        )
+        html = response.content.decode()
+
+        for iso in (
+            "2026-12-14",
+            "2026-12-15",
+            "2026-12-16",
+            "2026-12-17",
+            "2026-12-18",
+            "2026-12-19",
+            "2026-12-20",
+        ):
+            self.assertIn(f'id="dia-{iso}"', html)
+        self.assertNotIn('id="dia-2026-12-13"', html)
+        self.assertNotIn('id="dia-2026-12-21"', html)
+        self.assertIn(">14<", self._day_cell(response, "2026-12-14"))
+        self.assertIn(">20<", self._day_cell(response, "2026-12-20"))
+
+        spanning = self.client.get(
+            reverse("reservas:calendario"),
+            {"vista": "semana", "fecha": "2026-12-31"},
+        )
+        spanning_html = spanning.content.decode()
+        self.assertIn('id="dia-2026-12-28"', spanning_html)
+        self.assertIn('id="dia-2027-01-03"', spanning_html)
+        self.assertNotIn('id="dia-2026-12-27"', spanning_html)
+        self.assertNotIn('id="dia-2027-01-04"', spanning_html)
+
+    def test_week_rows_follow_that_weeks_reservations(self):
+        first = self._client("Ada", "Primera")
+        second = self._client("Bea", "Segunda")
+        third = self._client("Cia", "Casi")
+        attended = self._client("Dora", "Tarde")
+        outside = self._client("Eva", "Fuera")
+        cancelled = self._client("Fina", "Cancelada")
+        missed = self._client("Gala", "Ausente")
+        self._reservation(
+            client=first,
+            scheduled_at=aware(2026, 12, 14, 9, 30),
+            notes="Traer referencia de color",
+        )
+        self._reservation(client=second, scheduled_at=aware(2026, 12, 14, 9, 30))
+        self._reservation(client=third, scheduled_at=aware(2026, 12, 14, 9, 45))
+        self._reservation(
+            client=attended,
+            scheduled_at=aware(2026, 12, 16, 11, 15),
+            status=StatusChoices.ATTENDED,
+        )
+        self._reservation(client=outside, scheduled_at=aware(2026, 12, 13, 7, 0))
+        self._reservation(
+            client=cancelled,
+            scheduled_at=aware(2026, 12, 14, 8, 0),
+            status=StatusChoices.CANCELLED,
+        )
+        self._reservation(
+            client=missed,
+            scheduled_at=aware(2026, 12, 16, 12, 0),
+            status=StatusChoices.NO_SHOW,
+        )
+
+        response = self.client.get(
+            reverse("reservas:calendario"),
+            {"vista": "semana", "fecha": "2026-12-18"},
+        )
+        html = response.content.decode()
+        monday = self._week_cells(response, "09")[0]
+        wednesday = self._week_cells(response, "11")[2]
+        empty_hour = self._hour_row(response, "10")
+
+        self.assertIn("09:00", self._hour_row(response, "09"))
+        self.assertIn("09:30", monday)
+        self.assertLess(monday.index("Primera, Ada"), monday.index("Segunda, Bea"))
+        self.assertLess(monday.index("Segunda, Bea"), monday.index("Casi, Cia"))
+        self.assertIn("Confirmada", monday)
+        self.assertIn("bg-blue-lt", monday)
+        self.assertIn("11:15", wednesday)
+        self.assertIn("Tarde, Dora", wednesday)
+        self.assertIn("Atendida", wednesday)
+        self.assertIn("bg-success-lt", wednesday)
+        self.assertNotIn("<a", empty_hour)
+        self.assertNotIn('id="hora-08"', html)
+        self.assertNotIn('id="hora-07"', html)
+        self.assertNotIn('id="hora-12"', html)
+        self.assertNotIn("Fuera, Eva", html)
+        self.assertNotIn("Cancelada, Fina", html)
+        self.assertNotIn("Ausente, Gala", html)
+        self.assertNotContains(response, "Traer referencia de color")
+        self.assertNotContains(response, "No hay reservas esta semana.")
+
+    def test_empty_week_day_shows_its_number_and_an_empty_column(self):
+        self._reservation(scheduled_at=aware(2026, 12, 14, 9, 30))
+        response = self.client.get(
+            reverse("reservas:calendario"),
+            {"vista": "semana", "fecha": "2026-12-18"},
+        )
+        tuesday = self._day_cell(response, "2026-12-15")
+        column = self._week_cells(response, "09")[1]
+
+        self.assertIn(">15<", tuesday)
+        self.assertNotIn("<a", column)
+        self.assertNotIn("Gomez, Ana", column)
+
+    def test_empty_week_shows_seven_days_and_no_hour_rows(self):
+        self._reservation(
+            client=self._client("Beatriz", "Diaz"),
+            scheduled_at=aware(2026, 12, 21, 9, 0),
+        )
+        self._reservation(
+            client=self._client("Fina", "Cancelada"),
+            scheduled_at=aware(2026, 12, 16, 8, 0),
+            status=StatusChoices.CANCELLED,
+        )
+        response = self.client.get(
+            reverse("reservas:calendario"),
+            {"vista": "semana", "fecha": "2026-12-18"},
+        )
+        html = response.content.decode()
+
+        for iso, number in (
+            ("2026-12-14", "14"),
+            ("2026-12-15", "15"),
+            ("2026-12-16", "16"),
+            ("2026-12-17", "17"),
+            ("2026-12-18", "18"),
+            ("2026-12-19", "19"),
+            ("2026-12-20", "20"),
+        ):
+            self.assertIn(f">{number}<", self._day_cell(response, iso))
+        self.assertContains(response, "No hay reservas esta semana.")
+        self.assertNotIn('id="hora-', html)
+        self.assertNotContains(response, "Diaz, Beatriz")
+        self.assertNotContains(response, "Cancelada, Fina")
+
+    def test_today_is_marked_on_the_week(self):
+        current = self.client.get(
+            reverse("reservas:calendario"),
+            {"vista": "semana", "fecha": "2026-12-18"},
+        )
+        other = self.client.get(
+            reverse("reservas:calendario"),
+            {"vista": "semana", "fecha": "2026-03-15"},
+        )
+
+        self.assertIn('aria-current="date"', self._day_cell(current, "2026-12-18"))
+        self.assertNotIn('aria-current="date"', self._day_cell(current, "2026-12-17"))
+        self.assertNotIn('aria-current="date"', other.content.decode())
+
+    def test_switching_view_keeps_the_date_and_the_week_moves_by_one(self):
+        self._reservation()
+        self._reservation(
+            client=self._client("Beatriz", "Diaz"),
+            scheduled_at=aware(2026, 3, 15, 10, 0),
+        )
+        self._reservation(
+            client=self._client("Carla", "Previa"),
+            scheduled_at=aware(2026, 3, 8, 10, 0),
+        )
+        month = self.client.get(
+            reverse("reservas:calendario"),
+            {"vista": "mes", "fecha": "2026-03-15"},
+        )
+        week = self.client.get(
+            reverse("reservas:calendario"),
+            {"vista": "semana", "fecha": "2026-03-15"},
+        )
+
+        self.assertContains(
+            month,
+            'href="/reservas/calendario/?vista=semana&amp;fecha=2026-03-15"',
+        )
+        self.assertContains(month, ">Semana<")
+        self.assertContains(
+            week,
+            'href="/reservas/calendario/?vista=mes&amp;fecha=2026-03-15"',
+        )
+        self.assertContains(week, ">Mes<")
+        self.assertContains(week, "Diaz, Beatriz")
+        self.assertNotContains(week, "Gomez, Ana")
+        self.assertContains(week, "vista=semana&amp;fecha=2026-03-08")
+        self.assertContains(week, "vista=semana&amp;fecha=2026-03-22")
+        self.assertContains(week, "vista=semana&amp;fecha=2026-12-18")
+
+        previous = self.client.get(
+            reverse("reservas:calendario"),
+            {"vista": "semana", "fecha": "2026-03-08"},
+        )
+        today = self.client.get(
+            reverse("reservas:calendario"),
+            {"vista": "semana", "fecha": "2026-12-18"},
+        )
+
+        self.assertContains(previous, "Previa, Carla")
+        self.assertNotContains(previous, "Diaz, Beatriz")
+        self.assertContains(previous, "vista=semana")
+        self.assertContains(today, "Gomez, Ana")
+        self.assertNotContains(today, "Diaz, Beatriz")
+
+    def test_week_across_months_lists_both_sides(self):
+        self._reservation(scheduled_at=aware(2026, 12, 28, 16, 0))
+        self._reservation(
+            client=self._client("Domingo", "Borde"),
+            scheduled_at=aware(2027, 1, 3, 8, 15),
+        )
+        self._reservation(
+            client=self._client("Antes", "Fuera"),
+            scheduled_at=aware(2026, 12, 27, 10, 0),
+        )
+        response = self.client.get(
+            reverse("reservas:calendario"),
+            {"vista": "semana", "fecha": "2026-12-31"},
+        )
+        monday = self._week_cells(response, "16")[0]
+        sunday = self._week_cells(response, "08")[6]
+
+        self.assertIn("16:00", monday)
+        self.assertIn("Gomez, Ana", monday)
+        self.assertIn("08:15", sunday)
+        self.assertIn("Borde, Domingo", sunday)
+        self.assertNotContains(response, "Fuera, Antes")
+
+    def test_opening_a_reservation_returns_to_that_week(self):
+        reservation = self._reservation(
+            scheduled_at=aware(2026, 3, 15, 15, 0),
+            notes="Traer referencia de color",
+        )
+        calendar = "/reservas/calendario/?vista=semana&fecha=2026-03-15"
+        opened = self.client.get(
+            reverse("reservas:calendario"),
+            {"vista": "semana", "fecha": "2026-03-15"},
+        )
+        needle = f'{reverse("reservas:detalle", kwargs={"pk": reservation.pk})}?volver='
+        html = opened.content.decode()
+        self.assertIn(needle, html)
+        href = html[html.index(needle):].split('"', 1)[0].replace("&amp;", "&")
+
+        detail = self.client.get(href)
+        crumbs = self._crumbs(detail)
+
+        self.assertIn(f'href="{calendar}"'.replace("&", "&amp;"), crumbs)
+        self.assertContains(detail, "Traer referencia de color")
+        self.assertContains(detail, "Eliminar")
+
+    def test_week_hours_are_read_in_buenos_aires(self):
+        self._reservation(scheduled_at=aware(2026, 12, 17, 23, 30))
+        self._reservation(scheduled_at=aware(2026, 12, 18, 0, 30))
+        response = self.client.get(
+            reverse("reservas:calendario"),
+            {"vista": "semana", "fecha": "2026-12-18"},
+        )
+        thursday = self._week_cells(response, "23")[3]
+        friday = self._week_cells(response, "00")[4]
+
+        self.assertIn("23:30", thursday)
+        self.assertNotIn("00:30", thursday)
+        self.assertIn("00:30", friday)
+        self.assertNotIn("23:30", friday)
+
+    def test_week_scrolls_sideways_and_keeps_a_readable_day(self):
+        self._reservation(scheduled_at=aware(2026, 12, 14, 9, 30))
+        response = self.client.get(
+            reverse("reservas:calendario"),
+            {"vista": "semana", "fecha": "2026-12-18"},
+        )
+        html = response.content.decode()
+        monday = self._week_cells(response, "09")[0]
+
+        self.assertLess(html.index("overflow-x-auto"), html.index('id="dia-2026-12-14"'))
+        self.assertIn("flex-wrap", monday)
+        self.assertIn("bg-blue-lt", monday)
+        css = open("static/css/app.css", encoding="utf-8").read().split(".calendar-week {", 1)[1]
+        self.assertIn("min-width: 9rem", css)
 
     def test_month_scrolls_sideways_and_the_badge_can_wrap(self):
         self._reservation()

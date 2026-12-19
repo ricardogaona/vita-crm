@@ -120,3 +120,41 @@
   background: var(--tblr-primary);
   color: var(--tblr-white);
 }
+
+.calendar-week {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  border-top: 1px solid var(--tblr-border-color);
+  border-left: 1px solid var(--tblr-border-color);
+}
+
+.calendar-week thead th:first-child,
+.calendar-week tbody th {
+  width: 4.75rem;
+}
+
+.calendar-week th,
+.calendar-week td {
+  padding: 0.4rem;
+  border-right: 1px solid var(--tblr-border-color);
+  border-bottom: 1px solid var(--tblr-border-color);
+  vertical-align: top;
+}
+
+.calendar-week tbody th {
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--tblr-secondary);
+}
+
+@media (max-width: 767.98px) {
+  .calendar-week {
+    min-width: 67.5rem;
+  }
+
+  .calendar-week thead th:not(:first-child),
+  .calendar-week td {
+    min-width: 9rem;
+  }
+}
