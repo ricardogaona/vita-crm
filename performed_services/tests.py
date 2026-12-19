@@ -779,21 +779,25 @@ class PerformedServiceViewTests(TestCase):
 
         failed = self.client.post(
             reverse("atenciones:clienta_nueva"),
-            {"first_name": "   ", "last_name": "Lopez", "email": "no-es-correo"},
+            {"first_name": "   ", "last_name": "Lopez", "phone": "+595981"},
             HTTP_HX_REQUEST="true",
         )
         self.assertEqual(failed.status_code, 200)
         self.assertNotIn("HX-Trigger-After-Settle", failed.headers)
         self.assertNotContains(failed, "hx-swap-oob")
         self.assertContains(failed, 'id="id_first_name-error"')
-        self.assertContains(failed, 'id="id_email-error"')
+        self.assertContains(failed, 'id="id_phone-error"')
         self.assertNotContains(failed, 'id="attention-form"')
         self.assertNotContains(failed, "Servicios realizados")
         self.assertFalse(Client.objects.filter(last_name="Lopez").exists())
 
         created = self.client.post(
             reverse("atenciones:clienta_nueva"),
-            {"first_name": "Carla", "last_name": "Lopez"},
+            {
+                "first_name": "Carla",
+                "last_name": "Lopez",
+                "phone": "(0981) 123-456",
+            },
             HTTP_HX_REQUEST="true",
         )
         client = Client.objects.get(first_name="Carla", last_name="Lopez")

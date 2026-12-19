@@ -44,7 +44,7 @@ def client_create(request):
         return redirect("clientes:detalle", pk=client.pk)
     context = _page(
         "Nueva clienta",
-        "Nombre y apellido alcanzan para el alta.",
+        "Nombre, apellido y teléfono alcanzan para el alta.",
         [
             {"label": "Clientas", "url": default_list_url("clientes:lista")},
             {"label": "Nueva"},

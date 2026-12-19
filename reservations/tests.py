@@ -520,10 +520,14 @@ class ClientPickerTests(TestCase):
         self.assertContains(response, "Quitar clienta")
         self.assertContains(response, f'value="{self.client_record.pk}"')
 
-    def test_modal_creates_a_client_with_name_only_and_selects_her(self):
+    def test_modal_creates_a_client_with_name_and_phone_and_selects_her(self):
         response = self.client.post(
             reverse("reservas:clienta_nueva"),
-            {"first_name": "Carla", "last_name": "Lopez"},
+            {
+                "first_name": "Carla",
+                "last_name": "Lopez",
+                "phone": "(0981) 123-456",
+            },
             HTTP_HX_REQUEST="true",
         )
         created = Client.objects.get(first_name="Carla", last_name="Lopez")
@@ -537,14 +541,14 @@ class ClientPickerTests(TestCase):
         self.assertContains(response, "Quitar clienta")
         self.assertContains(response, f'value="{created.pk}"')
         self.assertEqual(created.email, "")
-        self.assertEqual(created.phone, "")
+        self.assertEqual(created.phone, "0981123456")
         self.assertFalse(created.marketing_consent)
         self.assertFalse(Reservation.objects.exists())
 
     def test_modal_validation_error_keeps_the_form_open(self):
         response = self.client.post(
             reverse("reservas:clienta_nueva"),
-            {"first_name": "   ", "last_name": "Lopez", "email": "no-es-correo"},
+            {"first_name": "   ", "last_name": "Lopez", "phone": "+595981"},
             HTTP_HX_REQUEST="true",
         )
 
@@ -553,7 +557,7 @@ class ClientPickerTests(TestCase):
         self.assertNotIn("HX-Trigger-After-Settle", response.headers)
         self.assertNotIn("HX-Reswap", response.headers)
         self.assertContains(response, 'id="id_first_name-error"')
-        self.assertContains(response, 'id="id_email-error"')
+        self.assertContains(response, 'id="id_phone-error"')
         self.assertContains(response, 'id="new-client-modal-body"', count=0)
         self.assertFalse(Client.objects.filter(last_name="Lopez").exists())
         self.assertFalse(Reservation.objects.exists())

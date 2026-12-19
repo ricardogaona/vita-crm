@@ -191,17 +191,34 @@ class ClientViewTests(TestCase):
         self.assertIn("/admin/login/", response.url)
         self.assertIn("next=/clientes/", response.url)
 
-    def test_create_with_name_only(self):
+    def test_create_with_name_only_requires_a_phone(self):
         response = self.client.post(
             reverse("clientes:nueva"),
             {"first_name": "  Ana  ", "last_name": " Gomez ", "is_active": "on"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("phone", response.context["form"].errors)
+        self.assertFalse(Client.objects.exists())
+
+    def test_create_with_name_and_masked_phone(self):
+        response = self.client.post(
+            reverse("clientes:nueva"),
+            {
+                "first_name": "  Ana  ",
+                "last_name": " Gomez ",
+                "phone": "(0981) 123-456",
+                "is_active": "on",
+            },
         )
         client = Client.objects.get()
 
         self.assertRedirects(response, reverse("clientes:detalle", kwargs={"pk": client.pk}))
         self.assertEqual(client.first_name, "Ana")
         self.assertEqual(client.last_name, "Gomez")
+        self.assertEqual(client.phone, "0981123456")
         self.assertEqual(client.email, "")
+        self.assertEqual(client.identification_number, "")
         self.assertFalse(client.marketing_consent)
         self.assertIsNone(client.marketing_consent_at)
         self.assertTrue(client.is_active)
@@ -213,47 +230,91 @@ class ClientViewTests(TestCase):
         self.assertFalse(form["marketing_consent"].value())
         self.assertTrue(form["is_active"].value())
         self.assertContains(response, "novalidate")
+        self.assertContains(response, "Teléfono")
+        self.assertContains(response, 'data-phone-mask="true"')
+        self.assertContains(response, 'placeholder="(09XX) XXX-XXX"')
+        for name in (
+            "identification_number",
+            "tax_id",
+            "tax_name",
+            "email",
+            "first_contact_date",
+        ):
+            self.assertNotContains(response, f'name="{name}"')
 
     def test_blank_name_shows_a_form_error(self):
         response = self.client.post(
             reverse("clientes:nueva"),
-            {"first_name": "   ", "last_name": "Gomez"},
+            {"first_name": "   ", "last_name": "Gomez", "phone": "0981123456"},
         )
 
         self.assertEqual(response.status_code, 200)
         self.assertIn("first_name", response.context["form"].errors)
         self.assertFalse(Client.objects.exists())
 
-    def test_invalid_email_shows_a_form_error(self):
+    def test_blank_phone_shows_a_form_error(self):
         response = self.client.post(
             reverse("clientes:nueva"),
             {
                 "first_name": "Ana",
                 "last_name": "Gomez",
-                "email": "no-es-correo",
+                "phone": "",
                 "is_active": "on",
             },
         )
 
         self.assertEqual(response.status_code, 200)
-        error = response.context["form"].errors["email"][0]
+        error = response.context["form"].errors["phone"][0]
         self.assertContains(response, error)
         self.assertFalse(Client.objects.exists())
 
+    def test_invalid_phone_shows_a_form_error(self):
+        response = self.client.post(
+            reverse("clientes:nueva"),
+            {
+                "first_name": "Ana",
+                "last_name": "Gomez",
+                "phone": "+595981",
+                "is_active": "on",
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        error = response.context["form"].errors["phone"][0]
+        self.assertContains(response, error)
+        self.assertContains(response, "El teléfono tiene que tener el formato (09XX) XXX-XXX.")
+        self.assertFalse(Client.objects.exists())
+
     def test_edit_can_store_optional_data_and_deactivate(self):
-        client = Client.objects.create(first_name="Ana", last_name="Gomez")
+        client = Client.objects.create(
+            first_name="Ana",
+            last_name="Gomez",
+            identification_number="1234567",
+            tax_id="80012345-6",
+            tax_name="Ana Gomez",
+            email="ana@example.com",
+            first_contact_date=date(2024, 3, 15),
+        )
         referrer = Client.objects.create(first_name="Lia", last_name="Perez")
+
+        opened = self.client.get(reverse("clientes:editar", kwargs={"pk": client.pk}))
+        for name in (
+            "identification_number",
+            "tax_id",
+            "tax_name",
+            "email",
+            "first_contact_date",
+        ):
+            self.assertNotContains(opened, f'name="{name}"')
 
         response = self.client.post(
             reverse("clientes:editar", kwargs={"pk": client.pk}),
             {
                 "first_name": "Ana",
                 "last_name": "Gomez",
-                "phone": "+595981",
-                "email": "ana@example.com",
+                "phone": "0981123456",
                 "source": "referido",
                 "referred_by": referrer.pk,
-                "first_contact_date": "2024-03-15",
                 "marketing_consent": "on",
                 "notes": "Prefiere la mañana.",
             },
@@ -261,7 +322,10 @@ class ClientViewTests(TestCase):
 
         self.assertRedirects(response, reverse("clientes:detalle", kwargs={"pk": client.pk}))
         client.refresh_from_db()
-        self.assertEqual(client.phone, "+595981")
+        self.assertEqual(client.phone, "0981123456")
+        self.assertEqual(client.identification_number, "1234567")
+        self.assertEqual(client.tax_id, "80012345-6")
+        self.assertEqual(client.tax_name, "Ana Gomez")
         self.assertEqual(client.email, "ana@example.com")
         self.assertEqual(client.source, "referido")
         self.assertEqual(client.referred_by, referrer)
@@ -272,6 +336,17 @@ class ClientViewTests(TestCase):
         self.assertFalse(client.is_active)
         self.assertEqual(client.notes, "Prefiere la mañana.")
 
+    def test_edit_form_masks_a_stored_local_phone(self):
+        client = Client.objects.create(
+            first_name="Ana",
+            last_name="Gomez",
+            phone="+595 981 123 456",
+        )
+
+        response = self.client.get(reverse("clientes:editar", kwargs={"pk": client.pk}))
+
+        self.assertContains(response, 'value="(0981) 123-456"')
+
     def test_self_referral_is_rejected_on_the_form(self):
         client = Client.objects.create(first_name="Ana", last_name="Gomez")
 
@@ -280,6 +355,7 @@ class ClientViewTests(TestCase):
             {
                 "first_name": "Ana",
                 "last_name": "Gomez",
+                "phone": "0981123456",
                 "referred_by": client.pk,
                 "is_active": "on",
             },
