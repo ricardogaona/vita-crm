@@ -13,8 +13,8 @@
    Marcar contactada and Quitar contacto open a confirmation modal.
    Confirmar submits the row form; Cancelar leaves the list unchanged.
 
-   Client phone inputs marked with data-phone-mask show (09XX) XXX-XXX
-   while typing. The server stores the ten digits.
+   Client phone inputs marked with data-phone-digits accept only digits,
+   up to ten characters.
 */
 (function () {
   "use strict";
@@ -27,90 +27,109 @@
   }
 
   function phoneDigitsOnly(value) {
-    return String(value || "").replace(/\D/g, "");
+    return String(value || "").replace(/\D/g, "").slice(0, 10);
   }
 
-  function localPhoneDigits(value) {
-    var digits = phoneDigitsOnly(value);
-    if (digits.indexOf("595") === 0) {
-      digits = digits.slice(3);
-      if (digits.charAt(0) !== "0") {
-        digits = "0" + digits;
-      }
-    }
-    if (!digits) {
-      return "";
-    }
-    if (digits.indexOf("09") !== 0) {
-      if (digits.charAt(0) === "0") {
-        digits = "09" + digits.slice(1);
-      } else if (digits.charAt(0) === "9") {
-        digits = "0" + digits;
-      } else {
-        digits = "09" + digits;
-      }
-    }
-    return digits.slice(0, 10);
+  function phoneSelection(input) {
+    var start = typeof input.selectionStart === "number" ? input.selectionStart : input.value.length;
+    var end = typeof input.selectionEnd === "number" ? input.selectionEnd : input.value.length;
+    return { start: start, end: end };
   }
 
-  function formatPhoneMask(value) {
-    var digits = localPhoneDigits(value);
-    if (!digits) {
-      return "";
+  function setPhoneValue(input, value, cursor) {
+    input.value = value;
+    if (typeof input.setSelectionRange === "function") {
+      input.setSelectionRange(cursor, cursor);
     }
-    var shown = "(" + digits.slice(0, Math.min(4, digits.length));
-    if (digits.length < 4) {
-      return shown;
-    }
-    shown += ")";
-    if (digits.length === 4) {
-      return shown;
-    }
-    shown += " " + digits.slice(4, Math.min(7, digits.length));
-    if (digits.length <= 7) {
-      return shown;
-    }
-    return shown + "-" + digits.slice(7);
   }
 
-  function canPrefillPhoneMask(value) {
-    var digits = phoneDigitsOnly(value);
-    return (
-      /^09\d{8}$/.test(digits) ||
-      /^9\d{8}$/.test(digits) ||
-      /^5959\d{8}$/.test(digits)
+  function insertPhoneDigits(input, text) {
+    var selection = phoneSelection(input);
+    var next = phoneDigitsOnly(
+      input.value.slice(0, selection.start) + String(text || "") + input.value.slice(selection.end)
     );
+    var cursor = phoneDigitsOnly(input.value.slice(0, selection.start) + String(text || "")).length;
+    setPhoneValue(input, next, Math.min(cursor, next.length));
   }
 
-  function bindPhoneMask(input) {
-    if (!input || input.getAttribute("data-phone-mask-bound") === "true") {
+  function sanitizePhoneInput(input) {
+    var start = input.selectionStart;
+    var before = input.value;
+    var next = phoneDigitsOnly(before);
+    if (next === before) {
       return;
     }
-    input.setAttribute("data-phone-mask-bound", "true");
-    if (input.value && canPrefillPhoneMask(input.value)) {
-      input.value = formatPhoneMask(input.value);
+    var cursor = next.length;
+    if (typeof start === "number") {
+      cursor = Math.min(before.slice(0, start).replace(/\D/g, "").length, next.length);
     }
+    setPhoneValue(input, next, cursor);
+  }
+
+  function bindPhoneDigits(input) {
+    if (!input || input.getAttribute("data-phone-digits-bound") === "true") {
+      return;
+    }
+    input.setAttribute("data-phone-digits-bound", "true");
+
+    input.addEventListener("keydown", function (event) {
+      if (event.ctrlKey || event.metaKey || event.altKey) {
+        return;
+      }
+      if (!event.key || event.key.length !== 1) {
+        return;
+      }
+      if (!/^\d$/.test(event.key)) {
+        event.preventDefault();
+      }
+    });
+
+    input.addEventListener("beforeinput", function (event) {
+      var type = event.inputType || "";
+      if (type.indexOf("delete") === 0 || type === "historyUndo" || type === "historyRedo") {
+        return;
+      }
+      if (type === "insertFromPaste" || type === "insertFromDrop") {
+        return;
+      }
+      if (event.data != null && !/^\d+$/.test(event.data)) {
+        event.preventDefault();
+      }
+    });
+
+    input.addEventListener("paste", function (event) {
+      event.preventDefault();
+      var clipboard = event.clipboardData || window.clipboardData;
+      insertPhoneDigits(input, clipboard ? clipboard.getData("text") : "");
+    });
+
+    input.addEventListener("drop", function (event) {
+      event.preventDefault();
+      var transfer = event.dataTransfer;
+      insertPhoneDigits(input, transfer ? transfer.getData("text") : "");
+    });
+
     input.addEventListener("input", function () {
-      input.value = formatPhoneMask(input.value);
+      sanitizePhoneInput(input);
     });
   }
 
-  function initPhoneMasks(root) {
+  function initPhoneDigits(root) {
     if (!root || typeof root.querySelectorAll !== "function") {
       return;
     }
     var nodes = [];
-    if (typeof root.matches === "function" && root.matches("[data-phone-mask]")) {
+    if (typeof root.matches === "function" && root.matches("[data-phone-digits]")) {
       nodes.push(root);
     }
-    root.querySelectorAll("[data-phone-mask]").forEach(function (node) {
+    root.querySelectorAll("[data-phone-digits]").forEach(function (node) {
       nodes.push(node);
     });
-    nodes.forEach(bindPhoneMask);
+    nodes.forEach(bindPhoneDigits);
   }
 
   function initWidgets(root) {
-    initPhoneMasks(root);
+    initPhoneDigits(root);
     var api = bootstrapApi();
     if (!api || !root || typeof root.querySelectorAll !== "function") {
       return;

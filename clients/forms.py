@@ -7,9 +7,7 @@ from ui.forms import TablerModelForm
 
 from .models import Client, SourceChoices
 
-PHONE_REQUIRED = "Indicá el teléfono."
-PHONE_FORMAT = "El teléfono tiene que tener el formato (09XX) XXX-XXX."
-PHONE_MASK_RE = re.compile(r"^\(09\d{2}\) \d{3}-\d{3}$")
+PHONE_FORMAT = "El teléfono tiene que tener el formato 09xxxxxxxx."
 PHONE_DIGITS_RE = re.compile(r"^09\d{8}$")
 
 
@@ -22,34 +20,34 @@ def client_phone_digits(value):
     return None
 
 
-def format_masked_phone(value):
-    digits = client_phone_digits(value)
-    if digits is None:
-        return None
-    return f"({digits[:4]}) {digits[4:7]}-{digits[7:]}"
-
-
 class ClientPhoneField(forms.CharField):
+    def widget_attrs(self, widget):
+        attrs = super().widget_attrs(widget)
+        attrs["maxlength"] = "10"
+        return attrs
+
     def prepare_value(self, value):
-        formatted = format_masked_phone(value)
-        if formatted is not None:
-            return formatted
+        digits = client_phone_digits(value)
+        if digits is not None:
+            return digits
         return value
 
 
 class ClientForm(TablerModelForm):
     phone = ClientPhoneField(
         label="Teléfono",
-        required=True,
+        required=False,
+        strip=False,
         max_length=30,
-        error_messages={"required": PHONE_REQUIRED},
-        help_text="Formato (09XX) XXX-XXX.",
+        help_text="Formato 09xxxxxxxx.",
         widget=forms.TextInput(
             attrs={
-                "placeholder": "(09XX) XXX-XXX",
+                "placeholder": "09xxxxxxxx",
                 "inputmode": "numeric",
                 "autocomplete": "tel",
-                "data-phone-mask": "true",
+                "maxlength": "10",
+                "pattern": "[0-9]*",
+                "data-phone-digits": "true",
             }
         ),
     )
@@ -84,9 +82,11 @@ class ClientForm(TablerModelForm):
         self.fields["source"].choices = [("", "Sin origen"), *SourceChoices.choices]
 
     def clean_phone(self):
-        value = (self.cleaned_data.get("phone") or "").strip()
-        if PHONE_MASK_RE.fullmatch(value) or PHONE_DIGITS_RE.fullmatch(value):
-            return re.sub(r"\D", "", value)
+        value = self.cleaned_data.get("phone") or ""
+        if value == "":
+            return ""
+        if PHONE_DIGITS_RE.fullmatch(value):
+            return value
         raise ValidationError(PHONE_FORMAT)
 
     def clean_referred_by(self):

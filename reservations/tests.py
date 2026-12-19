@@ -526,7 +526,7 @@ class ClientPickerTests(TestCase):
             {
                 "first_name": "Carla",
                 "last_name": "Lopez",
-                "phone": "(0981) 123-456",
+                "phone": "0981123456",
             },
             HTTP_HX_REQUEST="true",
         )
