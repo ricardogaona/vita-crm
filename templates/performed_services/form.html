@@ -417,12 +417,11 @@
           return;
         }
         var deleter = row.querySelector("input[name$=-DELETE]");
-        if (row.getAttribute("data-existing") === "true" && deleter) {
-          deleter.checked = true;
-          row.hidden = true;
-        } else {
-          row.remove();
+        if (!deleter) {
+          return;
         }
+        deleter.checked = true;
+        row.hidden = true;
         refreshTotals();
       });
 

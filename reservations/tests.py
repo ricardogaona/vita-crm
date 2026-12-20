@@ -162,7 +162,7 @@ class ReservationViewTests(TestCase):
 
         self.assertRedirects(
             response,
-            reverse("reservas:detalle", kwargs={"pk": reservation.pk}),
+            f"{reverse('reservas:calendario')}?vista=mes&fecha=2020-01-02",
         )
         self.assertEqual(reservation.status, StatusChoices.ATTENDED)
         self.assertIsNone(reservation.attended_at)
@@ -171,6 +171,26 @@ class ReservationViewTests(TestCase):
             timezone.localtime(reservation.scheduled_at),
             aware(2020, 1, 2, 8, 0),
         )
+
+    def test_create_opens_the_month_of_the_reservation(self):
+        response = self.client.post(
+            reverse("reservas:nueva"),
+            {
+                "client": self.client_record.pk,
+                "scheduled_at": "2026-03-15T15:00",
+                "status": StatusChoices.CONFIRMED,
+                "attended_at": "",
+                "notes": "",
+            },
+        )
+
+        self.assertRedirects(
+            response,
+            f"{reverse('reservas:calendario')}?vista=mes&fecha=2026-03-15",
+        )
+        calendar = self.client.get(response.url)
+        self.assertContains(calendar, "Marzo 2026")
+        self.assertContains(calendar, "Gomez, Ana")
 
     def test_create_and_edit_pages_offer_a_new_client(self):
         created = self.client.get(reverse("reservas:nueva"))
@@ -396,18 +416,25 @@ class ReservationViewTests(TestCase):
         self.assertNotIn("page", input_values(search))
 
     def test_opening_and_leaving_a_reservation_uses_ten_rows(self):
-        list_href = f'href="{reverse("reservas:lista")}?page_size=10"'
+        calendar_href = f'href="{reverse("reservas:calendario")}"'
         created = self.client.get(reverse("reservas:nueva"))
-        self.assertContains(created, f"{list_href}>Reservas</a>")
-        self.assertContains(created, f"{list_href}>Volver</a>")
+        self.assertContains(created, f"{calendar_href}>Reservas</a>")
+        self.assertContains(created, f"{calendar_href}>Volver</a>")
 
         reservation = self._reservation()
         detail_url = reverse("reservas:detalle", kwargs={"pk": reservation.pk})
         detail = self.client.get(detail_url)
-        self.assertContains(detail, f"{list_href}>Reservas</a>")
+        self.assertContains(detail, f"{calendar_href}>Reservas</a>")
+
+        listed = self.client.get(reverse("reservas:lista"), follow=True)
+        list_path = f'{reverse("reservas:lista")}?page_size=10'
+        list_href = f'href="{list_path}"'
+        self.assertContains(listed, f'href="{detail_url}?volver=')
+        from_list = self.client.get(detail_url, {"volver": list_path})
+        self.assertContains(from_list, f"{list_href}>Reservas</a>")
 
         edited = self.client.get(reverse("reservas:editar", kwargs={"pk": reservation.pk}))
-        self.assertContains(edited, f"{list_href}>Reservas</a>")
+        self.assertContains(edited, f"{calendar_href}>Reservas</a>")
         self.assertContains(edited, f'href="{detail_url}">Volver</a>')
         self.assertNotContains(edited, f'href="{detail_url}?page_size=')
 
@@ -417,7 +444,7 @@ class ReservationViewTests(TestCase):
             reverse("reservas:eliminar", kwargs={"pk": reservation.pk})
         )
 
-        self.assertRedirects(response, f"{reverse('reservas:lista')}?page_size=10")
+        self.assertRedirects(response, reverse("reservas:calendario"))
         self.assertFalse(Reservation.objects.filter(pk=reservation.pk).exists())
 
     def test_delete_is_blocked_when_there_are_performed_services(self):
@@ -682,15 +709,15 @@ class ReservationCalendarTests(TestCase):
         self.assertContains(opened, f'href="{reverse("reservas:lista")}"')
         self.assertContains(opened, ">Listado<")
 
-    def test_menu_still_opens_the_list(self):
+    def test_menu_opens_the_calendar(self):
         response = self.client.get(reverse("reservas:calendario"))
         nav = response.content.decode().split('aria-label="Navegación principal"', 1)[1]
         nav = nav.split("</aside>", 1)[0]
         reservas = nav.split(">Reservas<", 1)[0]
 
-        self.assertIn(f'href="{default_list_url("reservas:lista")}"', reservas)
+        self.assertIn(f'href="{reverse("reservas:calendario")}"', reservas)
         self.assertIn("active", reservas)
-        self.assertNotIn("/calendario/", reservas)
+        self.assertNotIn(default_list_url("reservas:lista"), reservas)
 
     def test_month_shows_confirmed_and_attended_without_notes(self):
         self._reservation(notes="Traer referencia de color")
@@ -918,18 +945,21 @@ class ReservationCalendarTests(TestCase):
         self.assertContains(detail, "Eliminar")
         self.assertContains(detail, "Esta reserva todavía no tiene servicios realizados.")
 
-    def test_detail_without_a_valid_return_goes_back_to_the_list(self):
+    def test_detail_without_a_valid_return_goes_back_to_the_calendar(self):
         reservation = self._reservation()
         detail_url = reverse("reservas:detalle", kwargs={"pk": reservation.pk})
         listed = self.client.get(reverse("reservas:lista"), follow=True)
         list_href = default_list_url("reservas:lista")
+        calendar_href = reverse("reservas:calendario")
 
-        self.assertContains(listed, f'href="{detail_url}"')
-        self.assertNotContains(listed, "volver=")
+        self.assertContains(listed, f'href="{detail_url}?volver=')
+        self.assertContains(listed, "volver=")
+
+        from_list = self.client.get(detail_url, {"volver": list_href})
+        self.assertIn(f'href="{list_href}"', self._crumbs(from_list))
 
         plain = self.client.get(detail_url)
-        self.assertIn(f'href="{list_href}"', self._crumbs(plain))
-        self.assertNotIn("calendario", self._crumbs(plain))
+        self.assertIn(f'href="{calendar_href}"', self._crumbs(plain))
 
         for raw in (
             "https://evil.example/reservas/calendario/?vista=mes&fecha=2026-12-18",
@@ -937,27 +967,30 @@ class ReservationCalendarTests(TestCase):
             "/admin/",
             "/reservas/1/",
             "/reservas/calendario/?vista=mes&fecha=2026-12-18&next=https://evil.example",
+            "/reservas/?page_size=10&next=https://evil.example",
         ):
             response = self.client.get(detail_url, {"volver": raw})
             crumbs = self._crumbs(response)
             self.assertNotIn("evil.example", response.content.decode())
-            if "next=" in raw:
+            if "vista=mes" in raw and "next=" in raw:
                 self.assertIn("fecha=2026-12-18", crumbs)
                 self.assertIn("vista=mes", crumbs)
                 self.assertNotIn("next=", crumbs)
-            else:
+            elif raw.startswith("/reservas/?page_size=10"):
                 self.assertIn(f'href="{list_href}"', crumbs)
-                self.assertNotIn("calendario", crumbs)
+                self.assertNotIn("next=", crumbs)
+            else:
+                self.assertIn(f'href="{calendar_href}"', crumbs)
 
-    def test_calendar_does_not_create_or_search(self):
+    def test_calendar_has_create_action_and_does_not_search(self):
         listed = self.client.get(reverse("reservas:lista"), follow=True)
         calendar = self.client.get(reverse("reservas:calendario"))
 
         self.assertContains(listed, "Nueva reserva")
         self.assertContains(listed, 'name="q"')
         self.assertContains(listed, 'name="estado"')
-        self.assertNotContains(calendar, "Nueva reserva")
-        self.assertNotContains(calendar, reverse("reservas:nueva"))
+        self.assertContains(calendar, "Nueva reserva")
+        self.assertContains(calendar, f'href="{reverse("reservas:nueva")}"')
         self.assertNotContains(calendar, 'name="q"')
         self.assertNotContains(calendar, 'name="estado"')
         self.assertNotContains(calendar, "Buscar")

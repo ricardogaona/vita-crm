@@ -1285,7 +1285,38 @@ class PerformedServiceViewTests(TestCase):
         self.assertContains(response, 'id="id_items-1-service_search"')
         self.assertContains(response, 'name="items-1-service"')
         self.assertContains(response, 'id="items-1-service-picker"')
+        self.assertContains(response, 'name="items-1-DELETE"')
+        self.assertContains(response, 'name="items-1-id"')
         self.assertNotContains(response, "<!DOCTYPE html>")
+
+    def test_removing_a_service_row_marks_delete_instead_of_dropping_the_fields(self):
+        page = self.client.get(reverse("atenciones:nueva"))
+        html = page.content.decode()
+        remove_handler = html.split(
+            'var button = event.target.closest("[data-remove-item]");',
+            1,
+        )[1].split("refreshTotals();", 1)[0]
+
+        self.assertIn('input[name$=-DELETE]', remove_handler)
+        self.assertIn("deleter.checked = true", remove_handler)
+        self.assertIn("row.hidden = true", remove_handler)
+        self.assertNotIn("row.remove()", remove_handler)
+        self.assertNotIn('data-existing") === "true"', remove_handler)
+
+    def test_saving_ignores_an_added_service_row_that_was_removed(self):
+        self._confirm()
+        payload = self._payload()
+        payload["items-1-DELETE"] = "on"
+        payload["items-1-service"] = ""
+        payload["items-1-unit_price_gs"] = ""
+        payload["items-1-quantity"] = "1"
+
+        response = self.client.post(reverse("atenciones:nueva"), payload)
+        attention = PerformedService.objects.get()
+
+        self.assertRedirects(response, reverse("atenciones:detalle", kwargs={"pk": attention.pk}))
+        self.assertEqual(attention.items.count(), 1)
+        self.assertEqual(attention.items.get().service, self.manicure)
 
     def test_service_search_matches_code_or_name_and_skips_inactive(self):
         inactive = make_service(
