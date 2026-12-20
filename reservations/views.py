@@ -453,7 +453,8 @@ def reservation_create(request):
             Client.objects.lock_for_update(form.cleaned_data["client"].pk)
             reservation = form.save()
         messages.success(request, f"Se registró la reserva de {reservation.client}.")
-        return redirect("reservas:detalle", pk=reservation.pk)
+        day = timezone.localtime(reservation.scheduled_at).date()
+        return redirect(_month_url(day))
     selected, client_value = _selected_client(form)
     context = _page(
         "Nueva reserva",

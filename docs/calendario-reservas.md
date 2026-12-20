@@ -69,7 +69,7 @@ Al mover un mes, si el día de referencia no existe en el mes destino, la fecha 
 
 Tocar el número de un día, en el mes o en la semana, abre la vista de ese día. Un día vacío también se abre.
 
-La línea de una reserva abre su ficha. El enlace lleva `volver` con la dirección del calendario desde el que se abrió, incluida la vista y la fecha. En el listado, el enlace de la ficha lleva `volver` con la dirección actual del listado, incluidos la búsqueda, la fecha, el estado y el tamaño de página. La ficha, cuando `volver` es una dirección de este calendario o de este listado, usa esa dirección como camino de vuelta. Si `volver` falta o no es una de esas direcciones, la ficha vuelve al calendario del mes de hoy. Cancelar el alta y eliminar una reserva también vuelven a ese mes. El contenido de la ficha no cambia. `volver` solo acepta esas direcciones internas.
+La línea de una reserva abre su ficha. El enlace lleva `volver` con la dirección del calendario desde el que se abrió, incluida la vista y la fecha. En el listado, el enlace de la ficha lleva `volver` con la dirección actual del listado, incluidos la búsqueda, la fecha, el estado y el tamaño de página. La ficha, cuando `volver` es una dirección de este calendario o de este listado, usa esa dirección como camino de vuelta. Si `volver` falta o no es una de esas direcciones, la ficha vuelve al calendario del mes de hoy. Guardar el alta abre el mes de la fecha de la reserva. Cancelar el alta y eliminar una reserva vuelven al mes de hoy. La edición sigue volviendo a la ficha. El contenido de la ficha no cambia. `volver` solo acepta esas direcciones internas.
 
 El día de hoy se distingue en las tres vistas. El número de hoy se ve marcado. Las reservas de ese día no cambian.
 

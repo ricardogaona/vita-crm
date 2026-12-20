@@ -162,7 +162,7 @@ class ReservationViewTests(TestCase):
 
         self.assertRedirects(
             response,
-            reverse("reservas:detalle", kwargs={"pk": reservation.pk}),
+            f"{reverse('reservas:calendario')}?vista=mes&fecha=2020-01-02",
         )
         self.assertEqual(reservation.status, StatusChoices.ATTENDED)
         self.assertIsNone(reservation.attended_at)
@@ -171,6 +171,26 @@ class ReservationViewTests(TestCase):
             timezone.localtime(reservation.scheduled_at),
             aware(2020, 1, 2, 8, 0),
         )
+
+    def test_create_opens_the_month_of_the_reservation(self):
+        response = self.client.post(
+            reverse("reservas:nueva"),
+            {
+                "client": self.client_record.pk,
+                "scheduled_at": "2026-03-15T15:00",
+                "status": StatusChoices.CONFIRMED,
+                "attended_at": "",
+                "notes": "",
+            },
+        )
+
+        self.assertRedirects(
+            response,
+            f"{reverse('reservas:calendario')}?vista=mes&fecha=2026-03-15",
+        )
+        calendar = self.client.get(response.url)
+        self.assertContains(calendar, "Marzo 2026")
+        self.assertContains(calendar, "Gomez, Ana")
 
     def test_create_and_edit_pages_offer_a_new_client(self):
         created = self.client.get(reverse("reservas:nueva"))
