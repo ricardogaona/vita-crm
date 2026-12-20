@@ -3,8 +3,12 @@ from collections import defaultdict
 from datetime import date, datetime, timedelta
 from urllib.parse import parse_qs, quote, urlencode, urlsplit
 
+import re
+
 from django.contrib import messages
 from django.db import transaction
+from django.db.models import Q
+from django.http import HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import Resolver404, resolve, reverse
 from django.utils import timezone
@@ -13,12 +17,14 @@ from django.views.decorators.vary import vary_on_headers
 
 from clients.forms import ClientForm
 from clients.models import Client
+from services.models import Service
 from ui.lists import PAGE_SIZES, paginate
 
-from .forms import ReservationForm
+from .forms import ExpectedServiceForm, ReservationForm, build_expected_formset
 from .models import Reservation, StatusChoices
 
 SEARCH_LIMIT = 20
+EXPECTED_PREFIX_RE = re.compile(r"expected-\d+")
 CALENDAR_STATUSES = (StatusChoices.CONFIRMED, StatusChoices.ATTENDED)
 CALENDAR_VIEWS = {"mes", "semana", "dia"}
 MONTH_NAMES = (
@@ -64,6 +70,36 @@ def _selected_client(form):
         return None, ""
     client = Client.objects.filter(pk=value).first()
     return client, value
+
+
+def _expected_formset(request, reservation):
+    if request.method == "POST" and "expected-TOTAL_FORMS" not in request.POST:
+        return None
+    data = request.POST if request.method == "POST" else None
+    return build_expected_formset(data, instance=reservation)
+
+
+def _forms_are_valid(form, formset):
+    if not form.is_valid():
+        return False
+    if formset is None:
+        return True
+    return formset.is_valid()
+
+
+def _save_reservation(form, formset):
+    reservation = form.save()
+    if formset is not None:
+        formset.instance = reservation
+        formset.save()
+    return reservation
+
+
+def _service_prefix(raw):
+    prefix = raw or ""
+    if not EXPECTED_PREFIX_RE.fullmatch(prefix):
+        return None
+    return prefix
 
 
 def _parse_date(raw):
@@ -447,11 +483,13 @@ def reservation_calendar(request):
 
 @require_http_methods(["GET", "POST"])
 def reservation_create(request):
+    reservation = Reservation()
     form = ReservationForm(request.POST or None)
-    if request.method == "POST" and form.is_valid():
+    formset = _expected_formset(request, reservation)
+    if request.method == "POST" and _forms_are_valid(form, formset):
         with transaction.atomic():
             Client.objects.lock_for_update(form.cleaned_data["client"].pk)
-            reservation = form.save()
+            reservation = _save_reservation(form, formset)
         messages.success(request, f"Se registró la reserva de {reservation.client}.")
         day = timezone.localtime(reservation.scheduled_at).date()
         return redirect(_month_url(day))
@@ -467,6 +505,7 @@ def reservation_create(request):
     context.update(
         {
             "form": form,
+            "formset": formset or build_expected_formset(instance=reservation),
             "selected_client": selected,
             "client_value": client_value,
             "cancel_url": _reservations_home(),
@@ -478,7 +517,9 @@ def reservation_create(request):
 @require_GET
 def reservation_detail(request, pk):
     reservation = get_object_or_404(
-        Reservation.objects.select_related("client"),
+        Reservation.objects.select_related("client").prefetch_related(
+            "expected_services__service"
+        ),
         pk=pk,
     )
     volver = calendar_return_path(request.GET.get("volver"))
@@ -549,12 +590,14 @@ def reservation_edit(request, pk):
                 )
                 return redirect(detail_url)
             form = ReservationForm(request.POST, instance=reservation)
-            if form.is_valid():
-                reservation = form.save()
+            formset = _expected_formset(request, reservation)
+            if _forms_are_valid(form, formset):
+                reservation = _save_reservation(form, formset)
                 messages.success(request, f"Se actualizó la reserva de {reservation.client}.")
                 return redirect(reservation_detail_url(reservation.pk, volver))
     else:
         form = ReservationForm(instance=reservation)
+        formset = _expected_formset(request, reservation)
     selected, client_value = _selected_client(form)
     context = _page(
         f"Editar {reservation}",
@@ -571,6 +614,7 @@ def reservation_edit(request, pk):
     context.update(
         {
             "form": form,
+            "formset": formset or build_expected_formset(instance=reservation),
             "reservation": reservation,
             "selected_client": selected,
             "client_value": client_value,
@@ -638,5 +682,62 @@ def client_create_modal(request):
     return render(
         request,
         "reservations/partials/client_modal_form.html",
+        {"form": form},
+    )
+
+
+@vary_on_headers("HX-Request")
+@require_GET
+def expected_row(request):
+    try:
+        index = int(request.GET.get("index", ""))
+    except ValueError:
+        return HttpResponseBadRequest("Índice inválido.")
+    if index < 0 or index > 29:
+        return HttpResponseBadRequest("Índice inválido.")
+    formset = build_expected_formset(instance=Reservation(), extra=index + 1)
+    form = formset.forms[index]
+    return render(
+        request,
+        "reservations/partials/expected_row.html",
+        {"form": form, "next_total": index + 1},
+    )
+
+
+@vary_on_headers("HX-Request")
+@require_GET
+def service_search(request):
+    prefix = _service_prefix(request.GET.get("prefix"))
+    if prefix is None:
+        return HttpResponseBadRequest("Prefijo inválido.")
+    query = (request.GET.get("servicio_q") or "").strip()
+    services = Service.objects.none()
+    if query:
+        services = (
+            Service.objects.filter(is_active=True)
+            .filter(Q(code__icontains=query) | Q(name__icontains=query))
+            .order_by("code", "pk")[:SEARCH_LIMIT]
+        )
+    return render(
+        request,
+        "reservations/partials/service_results.html",
+        {"services": services, "query": query, "prefix": prefix},
+    )
+
+
+@vary_on_headers("HX-Request")
+@require_GET
+def service_select(request, pk):
+    prefix = _service_prefix(request.GET.get("prefix"))
+    if prefix is None:
+        return HttpResponseBadRequest("Prefijo inválido.")
+    service = get_object_or_404(Service, pk=pk, is_active=True)
+    form = ExpectedServiceForm(
+        prefix=prefix,
+        initial={"service": service.pk, "quantity": 1},
+    )
+    return render(
+        request,
+        "reservations/partials/service_picker.html",
         {"form": form},
     )

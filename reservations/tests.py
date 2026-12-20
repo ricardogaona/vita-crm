@@ -13,6 +13,7 @@ from clients.models import Client
 from clients.tests import form_html, input_values, option_values, selected_options
 from performed_services.models import PerformedService
 from professionals.models import Professional
+from services.models import Service
 from ui.lists import default_list_url
 
 from .models import Reservation, StatusChoices
@@ -711,6 +712,7 @@ class ReservationAdminTests(TestCase):
                 "scheduled_at_0": "2026-03-15",
                 "scheduled_at_1": "15:00:00",
                 "status": StatusChoices.ATTENDED,
+                "deposit_gs": "0",
                 "notes": "Desde el admin",
             },
         )
@@ -1642,3 +1644,482 @@ class ReservationCalendarTests(TestCase):
         cell = self._day_cell(response, "2026-12-18")
         self.assertIn("flex-wrap", cell)
         self.assertIn("bg-blue-lt", cell)
+
+
+def expected_management(total, initial=0):
+    return {
+        "expected-TOTAL_FORMS": str(total),
+        "expected-INITIAL_FORMS": str(initial),
+        "expected-MIN_NUM_FORMS": "0",
+        "expected-MAX_NUM_FORMS": "30",
+    }
+
+
+def expected_item(index, service, quantity=1, item_id=""):
+    prefix = f"expected-{index}"
+    return {
+        f"{prefix}-id": str(item_id),
+        f"{prefix}-service": str(service.pk),
+        f"{prefix}-quantity": str(quantity),
+    }
+
+
+class ReservationDepositAndExpectedTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user("visitante", password="clave-segura")
+        self.client.force_login(self.user)
+        self.client_record = Client.objects.create(first_name="Ana", last_name="Gomez")
+        self.manicure = Service.objects.create(
+            code="GEL-001",
+            name="Manicura",
+            price_gs=70000,
+        )
+        self.pedicure = Service.objects.create(
+            code="PED-001",
+            name="Pedicura",
+            price_gs=90000,
+        )
+
+    def _payload(self, **overrides):
+        data = {
+            "client": self.client_record.pk,
+            "scheduled_at": "2026-03-15T15:00",
+            "status": StatusChoices.CONFIRMED,
+            "attended_at": "",
+            "notes": "",
+            "deposit_gs": "",
+        }
+        data.update(expected_management(0))
+        data.update(overrides)
+        return data
+
+    def _create(self, **overrides):
+        return self.client.post(reverse("reservas:nueva"), self._payload(**overrides))
+
+    def _reservation(self, **kwargs):
+        values = {
+            "client": self.client_record,
+            "scheduled_at": aware(2026, 3, 15, 15, 0),
+            "status": StatusChoices.CONFIRMED,
+        }
+        values.update(kwargs)
+        return Reservation.objects.create(**values)
+
+    def _attention(self, reservation):
+        professional = Professional.objects.create(
+            first_name="Lucia",
+            last_name="Benitez",
+            identification_number="4455667",
+            phone="+595981100",
+            email="lucia@example.com",
+        )
+        return PerformedService.objects.create(
+            client=reservation.client,
+            reservation=reservation,
+            professional=professional,
+            performed_at=aware(2026, 3, 15, 16, 0),
+        )
+
+    def _detail(self, reservation):
+        return self.client.get(reverse("reservas:detalle", kwargs={"pk": reservation.pk}))
+
+    def test_create_without_deposit_treats_blank_as_zero(self):
+        omitted_payload = self._payload()
+        omitted_payload.pop("deposit_gs")
+        omitted_payload.pop("expected-TOTAL_FORMS")
+        omitted = self.client.post(reverse("reservas:nueva"), omitted_payload)
+        blank = self._create(deposit_gs="", scheduled_at="2026-03-16T15:00")
+        zero = self._create(deposit_gs="0", scheduled_at="2026-03-17T15:00")
+
+        self.assertEqual(omitted.status_code, 302)
+        self.assertEqual(blank.status_code, 302)
+        self.assertEqual(zero.status_code, 302)
+        deposits = list(
+            Reservation.objects.order_by("scheduled_at").values_list("deposit_gs", flat=True)
+        )
+        self.assertEqual(deposits, [0, 0, 0])
+        for reservation in Reservation.objects.all():
+            self.assertEqual(reservation.expected_services.count(), 0)
+            detail = self._detail(reservation)
+            self.assertContains(detail, "No hay seña.")
+            self.assertContains(detail, "No hay servicios previstos.")
+
+    def test_create_records_a_positive_deposit_without_comparing_it_to_services(self):
+        response = self._create(
+            deposit_gs="150000",
+            **expected_management(1),
+            **expected_item(0, self.manicure, quantity=1),
+        )
+        reservation = Reservation.objects.get()
+        detail = self._detail(reservation)
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(reservation.deposit_gs, 150000)
+        self.assertContains(detail, "Gs. 150.000")
+        self.assertNotContains(detail, "No hay seña.")
+
+    def test_negative_deposit_is_rejected_and_the_reservation_is_not_saved(self):
+        response = self._create(deposit_gs="-1")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "La seña no puede ser negativa.")
+        self.assertFalse(Reservation.objects.exists())
+
+    def test_create_without_expected_services_is_allowed(self):
+        response = self._create(deposit_gs="20000")
+        reservation = Reservation.objects.get()
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(reservation.expected_services.count(), 0)
+        self.assertContains(self._detail(reservation), "No hay servicios previstos.")
+
+    def test_expected_services_need_an_active_catalog_item_and_quantity_of_at_least_one(self):
+        too_small = self._create(
+            **expected_management(1),
+            **expected_item(0, self.manicure, quantity=0),
+        )
+        self.assertEqual(too_small.status_code, 200)
+        self.assertContains(too_small, "La cantidad tiene que ser mayor que cero.")
+        self.assertFalse(Reservation.objects.exists())
+
+        saved = self._create(
+            **expected_management(2),
+            **expected_item(0, self.manicure, quantity=2),
+            **expected_item(1, self.pedicure, quantity=1),
+        )
+        reservation = Reservation.objects.get()
+        items = list(reservation.expected_services.order_by("pk"))
+
+        self.assertEqual(saved.status_code, 302)
+        self.assertEqual(len(items), 2)
+        self.assertEqual(items[0].service, self.manicure)
+        self.assertEqual(items[0].quantity, 2)
+        self.assertEqual(items[1].service, self.pedicure)
+        self.assertEqual(items[1].quantity, 1)
+
+    def test_the_same_expected_service_can_repeat_on_another_row(self):
+        response = self._create(
+            **expected_management(2),
+            **expected_item(0, self.manicure, quantity=1),
+            **expected_item(1, self.manicure, quantity=3),
+        )
+        reservation = Reservation.objects.get()
+        quantities = list(
+            reservation.expected_services.order_by("pk").values_list("quantity", flat=True)
+        )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(quantities, [1, 3])
+        self.assertEqual(
+            list(reservation.expected_services.values_list("service_id", flat=True)),
+            [self.manicure.pk, self.manicure.pk],
+        )
+
+    def test_an_expected_service_does_not_store_or_show_a_price(self):
+        self._create(
+            **expected_management(1),
+            **expected_item(0, self.manicure, quantity=1),
+        )
+        reservation = Reservation.objects.get()
+        item = reservation.expected_services.get()
+        form = self.client.get(reverse("reservas:nueva"))
+        detail = self._detail(reservation)
+
+        self.assertFalse(hasattr(item, "unit_price_gs"))
+        self.assertFalse(hasattr(item, "price_gs"))
+        self.assertContains(form, "Servicios previstos")
+        self.assertNotContains(form, "Precio unitario")
+        self.assertContains(detail, "GEL-001 — Manicura")
+        self.assertContains(detail, "1")
+        self.assertNotContains(detail, "Gs. 70.000")
+        self.assertNotContains(detail, "Precio")
+
+    def test_an_inactive_service_cannot_be_added_to_the_reservation(self):
+        inactive = Service.objects.create(
+            code="OLD-001",
+            name="Antiguo",
+            price_gs=10000,
+            is_active=False,
+        )
+        response = self._create(
+            **expected_management(1),
+            **expected_item(0, inactive, quantity=1),
+        )
+        search = self.client.get(
+            reverse("reservas:servicios_buscar"),
+            {"prefix": "expected-0", "servicio_q": "antiguo"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Ese servicio no está activo.")
+        self.assertFalse(Reservation.objects.exists())
+        self.assertNotContains(search, "OLD-001")
+
+    def test_deposit_without_expected_services_and_the_reverse_are_allowed(self):
+        with_deposit = self._create(deposit_gs="50000")
+        with_services = self._create(
+            scheduled_at="2026-03-16T10:00",
+            **expected_management(1),
+            **expected_item(0, self.pedicure, quantity=1),
+        )
+
+        self.assertEqual(with_deposit.status_code, 302)
+        self.assertEqual(with_services.status_code, 302)
+        first, second = Reservation.objects.order_by("scheduled_at")
+        self.assertEqual(first.deposit_gs, 50000)
+        self.assertEqual(first.expected_services.count(), 0)
+        self.assertEqual(second.deposit_gs, 0)
+        self.assertEqual(second.expected_services.get().service, self.pedicure)
+
+    def test_deposit_and_expected_services_can_be_edited_until_there_is_an_attention(self):
+        reservation = self._reservation(status=StatusChoices.CANCELLED)
+        edit_url = reverse("reservas:editar", kwargs={"pk": reservation.pk})
+        saved = self.client.post(
+            edit_url,
+            self._payload(
+                status=StatusChoices.CANCELLED,
+                deposit_gs="80000",
+                **expected_management(1),
+                **expected_item(0, self.manicure, quantity=2),
+            ),
+        )
+        reservation.refresh_from_db()
+
+        self.assertRedirects(saved, reverse("reservas:detalle", kwargs={"pk": reservation.pk}))
+        self.assertEqual(reservation.deposit_gs, 80000)
+        self.assertEqual(reservation.expected_services.get().quantity, 2)
+
+        reservation.status = StatusChoices.NO_SHOW
+        reservation.save(update_fields=["status", "updated_at"])
+        no_show = self.client.post(
+            edit_url,
+            self._payload(
+                status=StatusChoices.NO_SHOW,
+                deposit_gs="90000",
+                **expected_management(1, initial=1),
+                **expected_item(
+                    0,
+                    self.manicure,
+                    quantity=1,
+                    item_id=reservation.expected_services.get().pk,
+                ),
+            ),
+        )
+        reservation.refresh_from_db()
+        self.assertRedirects(no_show, reverse("reservas:detalle", kwargs={"pk": reservation.pk}))
+        self.assertEqual(reservation.deposit_gs, 90000)
+
+        reservation.status = StatusChoices.ATTENDED
+        reservation.save(update_fields=["status", "updated_at"])
+        attended = self.client.post(
+            edit_url,
+            self._payload(
+                status=StatusChoices.ATTENDED,
+                deposit_gs="10000",
+                **expected_management(1, initial=1),
+                **expected_item(
+                    0,
+                    self.pedicure,
+                    quantity=4,
+                    item_id=reservation.expected_services.get().pk,
+                ),
+            ),
+        )
+        reservation.refresh_from_db()
+        self.assertRedirects(attended, reverse("reservas:detalle", kwargs={"pk": reservation.pk}))
+        self.assertEqual(reservation.deposit_gs, 10000)
+        self.assertEqual(reservation.expected_services.get().service, self.pedicure)
+        self.assertEqual(reservation.expected_services.get().quantity, 4)
+
+    def test_detail_shows_deposit_and_expected_services_or_says_they_are_missing(self):
+        empty = self._reservation()
+        filled = self._reservation(scheduled_at=aware(2026, 3, 16, 11, 0), deposit_gs=25000)
+        filled.expected_services.create(service=self.manicure, quantity=2)
+
+        empty_detail = self._detail(empty)
+        filled_detail = self._detail(filled)
+
+        self.assertContains(empty_detail, "Seña")
+        self.assertContains(empty_detail, "No hay seña.")
+        self.assertContains(empty_detail, "Servicios previstos")
+        self.assertContains(empty_detail, "No hay servicios previstos.")
+        self.assertContains(filled_detail, "Gs. 25.000")
+        self.assertContains(filled_detail, "GEL-001 — Manicura")
+        self.assertContains(filled_detail, "2")
+        self.assertNotContains(filled_detail, "No hay seña.")
+        self.assertNotContains(filled_detail, "No hay servicios previstos.")
+
+    def test_cancelling_or_marking_absent_keeps_deposit_and_expected_services(self):
+        reservation = self._reservation(deposit_gs=40000)
+        reservation.expected_services.create(service=self.manicure, quantity=1)
+        edit_url = reverse("reservas:editar", kwargs={"pk": reservation.pk})
+        item_id = reservation.expected_services.get().pk
+
+        cancelled = self.client.post(
+            edit_url,
+            self._payload(
+                status=StatusChoices.CANCELLED,
+                deposit_gs="40000",
+                **expected_management(1, initial=1),
+                **expected_item(0, self.manicure, quantity=1, item_id=item_id),
+            ),
+        )
+        reservation.refresh_from_db()
+        detail = self._detail(reservation)
+
+        self.assertRedirects(cancelled, reverse("reservas:detalle", kwargs={"pk": reservation.pk}))
+        self.assertEqual(reservation.status, StatusChoices.CANCELLED)
+        self.assertEqual(reservation.deposit_gs, 40000)
+        self.assertEqual(reservation.expected_services.get().service, self.manicure)
+        self.assertContains(detail, "Gs. 40.000")
+        self.assertContains(detail, "GEL-001 — Manicura")
+        self.assertNotContains(detail, "reintegro")
+        self.assertNotContains(detail, "Saldo a cobrar")
+
+        absent = self.client.post(
+            edit_url,
+            self._payload(
+                status=StatusChoices.NO_SHOW,
+                deposit_gs="40000",
+                **expected_management(1, initial=1),
+                **expected_item(0, self.manicure, quantity=1, item_id=item_id),
+            ),
+        )
+        reservation.refresh_from_db()
+        self.assertRedirects(absent, reverse("reservas:detalle", kwargs={"pk": reservation.pk}))
+        self.assertEqual(reservation.status, StatusChoices.NO_SHOW)
+        self.assertEqual(reservation.deposit_gs, 40000)
+        self.assertEqual(reservation.expected_services.count(), 1)
+
+    def test_a_reservation_with_an_attention_keeps_deposit_and_expected_services_frozen(self):
+        reservation = self._reservation(deposit_gs=30000)
+        reservation.expected_services.create(service=self.manicure, quantity=1)
+        self._attention(reservation)
+        edit_url = reverse("reservas:editar", kwargs={"pk": reservation.pk})
+
+        detail = self._detail(reservation)
+        self.assertNotContains(detail, edit_url)
+        self.assertContains(detail, "Gs. 30.000")
+        self.assertContains(detail, "GEL-001 — Manicura")
+
+        saved = self.client.post(
+            edit_url,
+            self._payload(
+                deposit_gs="1",
+                **expected_management(1, initial=1),
+                **expected_item(
+                    0,
+                    self.pedicure,
+                    quantity=9,
+                    item_id=reservation.expected_services.get().pk,
+                ),
+            ),
+            follow=True,
+        )
+        reservation.refresh_from_db()
+
+        self.assertContains(
+            saved,
+            "No se puede editar esta reserva porque ya tiene una atención.",
+        )
+        self.assertEqual(reservation.deposit_gs, 30000)
+        self.assertEqual(reservation.expected_services.get().service, self.manicure)
+        self.assertEqual(reservation.expected_services.get().quantity, 1)
+
+        deleted = self.client.post(
+            reverse("reservas:eliminar", kwargs={"pk": reservation.pk}),
+            follow=True,
+        )
+        self.assertContains(
+            deleted,
+            "No se puede eliminar esta reserva porque ya tiene una atención.",
+        )
+        self.assertTrue(Reservation.objects.filter(pk=reservation.pk).exists())
+
+    def test_deleting_the_attention_allows_editing_deposit_and_expected_services_again(self):
+        reservation = self._reservation(deposit_gs=30000)
+        reservation.expected_services.create(service=self.manicure, quantity=1)
+        attention = self._attention(reservation)
+        self.client.post(reverse("atenciones:eliminar", kwargs={"pk": attention.pk}))
+        reservation.refresh_from_db()
+        edit_url = reverse("reservas:editar", kwargs={"pk": reservation.pk})
+
+        opened = self.client.get(edit_url)
+        self.assertEqual(opened.status_code, 200)
+        self.assertContains(opened, 'name="deposit_gs"')
+
+        saved = self.client.post(
+            edit_url,
+            self._payload(
+                deposit_gs="12000",
+                **expected_management(1, initial=1),
+                **expected_item(
+                    0,
+                    self.pedicure,
+                    quantity=2,
+                    item_id=reservation.expected_services.get().pk,
+                ),
+            ),
+        )
+        reservation.refresh_from_db()
+
+        self.assertRedirects(saved, reverse("reservas:detalle", kwargs={"pk": reservation.pk}))
+        self.assertEqual(reservation.deposit_gs, 12000)
+        self.assertEqual(reservation.expected_services.get().service, self.pedicure)
+        self.assertEqual(reservation.expected_services.get().quantity, 2)
+
+    def test_list_and_calendar_stay_without_deposit_or_expected_services(self):
+        reservation = self._reservation(deposit_gs=55000, notes="Ventana")
+        reservation.expected_services.create(service=self.manicure, quantity=2)
+
+        listing = self.client.get(reverse("reservas:lista"), follow=True)
+        calendar = self.client.get(
+            reverse("reservas:calendario"),
+            {"vista": "dia", "fecha": "2026-03-15"},
+        )
+        listing_html = listing.content.decode()
+        headers = listing_html.split("<thead>", 1)[1].split("</thead>", 1)[0]
+
+        self.assertIn("Clienta", headers)
+        self.assertIn("Fecha programada", headers)
+        self.assertIn("Estado", headers)
+        self.assertNotIn("Seña", headers)
+        self.assertNotIn("Servicios previstos", headers)
+        self.assertContains(listing, "Gomez, Ana")
+        self.assertNotContains(listing, "Gs. 55.000")
+        self.assertNotContains(listing, "Manicura")
+        self.assertContains(calendar, "Gomez, Ana")
+        self.assertContains(calendar, "Ventana")
+        self.assertNotContains(calendar, "Gs. 55.000")
+        self.assertNotContains(calendar, "Manicura")
+        self.assertNotContains(calendar, "Seña")
+        self.assertNotContains(calendar, "Servicios previstos")
+
+    def test_existing_reservations_start_with_zero_deposit_and_no_expected_services(self):
+        reservation = self._reservation()
+
+        self.assertEqual(reservation.deposit_gs, 0)
+        self.assertEqual(reservation.expected_services.count(), 0)
+        detail = self._detail(reservation)
+        self.assertContains(detail, "No hay seña.")
+        self.assertContains(detail, "No hay servicios previstos.")
+
+    def test_amounts_are_read_in_guaranies_and_anonymous_users_go_to_login(self):
+        reservation = self._reservation(deposit_gs=1000)
+        detail = self._detail(reservation)
+        form = self.client.get(reverse("reservas:nueva"))
+
+        self.assertContains(detail, "Gs. 1.000")
+        self.assertContains(form, "Seña")
+
+        self.client.logout()
+        pages = [
+            reverse("reservas:nueva"),
+            reverse("reservas:detalle", kwargs={"pk": reservation.pk}),
+            reverse("reservas:editar", kwargs={"pk": reservation.pk}),
+            reverse("reservas:servicios_buscar"),
+        ]
+        for path in pages:
+            response = self.client.get(path)
+            self.assertEqual(response.status_code, 302)
+            self.assertIn("/admin/login/", response.url)

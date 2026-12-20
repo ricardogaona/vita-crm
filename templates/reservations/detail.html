@@ -1,4 +1,5 @@
 {% extends "layouts/dashboard.html" %}
+{% load money %}
 
 {% block title %}{{ reservation }} · Vita CRM{% endblock %}
 
@@ -65,6 +66,16 @@
               </div>
             </div>
             <div class="datagrid-item">
+              <div class="datagrid-title">Seña</div>
+              <div class="datagrid-content">
+                {% if reservation.deposit_gs %}
+                  {{ reservation.deposit_gs|guaranies }}
+                {% else %}
+                  No hay seña.
+                {% endif %}
+              </div>
+            </div>
+            <div class="datagrid-item">
               <div class="datagrid-title">Creada</div>
               <div class="datagrid-content">{{ reservation.created_at|date:"j/n/Y H:i" }}</div>
             </div>
@@ -74,6 +85,36 @@
             </div>
           </div>
         </div>
+      </div>
+
+      <div class="card mt-3">
+        <div class="card-header">
+          <h3 class="card-title">Servicios previstos</h3>
+        </div>
+        {% if reservation.expected_services.all %}
+          <div class="table-responsive">
+            <table class="table table-vcenter card-table">
+              <thead>
+                <tr>
+                  <th scope="col">Servicio</th>
+                  <th scope="col">Cantidad</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for item in reservation.expected_services.all %}
+                  <tr>
+                    <td>{{ item.service }}</td>
+                    <td>{{ item.quantity }}</td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        {% else %}
+          <div class="card-body">
+            {% include "components/empty_state.html" with title="Sin servicios previstos" message="No hay servicios previstos." icon="ti-list" %}
+          </div>
+        {% endif %}
       </div>
 
       <div class="card mt-3">

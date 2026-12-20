@@ -8,7 +8,7 @@
 
 {% block dashboard_content %}
   <div class="row">
-    <div class="col-lg-8">
+    <div class="col-lg-10">
       <div class="card">
         <div class="card-body">
           {% if form.non_field_errors %}
@@ -18,7 +18,7 @@
               {% endfor %}
             </div>
           {% endif %}
-          <form method="post" action="" novalidate>
+          <form method="post" action="" id="reservation-form" novalidate>
             {% csrf_token %}
             {% include "reservations/partials/client_picker.html" %}
             {% for field in form %}
@@ -26,7 +26,46 @@
                 {% include "components/form_field.html" with field=field %}
               {% endif %}
             {% endfor %}
-            <button type="submit" class="btn btn-primary">Guardar</button>
+
+            <h2 class="h3 mt-4">Servicios previstos</h2>
+            <p class="form-hint">Opcional. No llevan precio.</p>
+            {{ formset.management_form }}
+            {% if formset.non_form_errors %}
+              <div class="alert alert-danger" role="alert">
+                {% for error in formset.non_form_errors %}
+                  <div>{{ error }}</div>
+                {% endfor %}
+              </div>
+            {% endif %}
+            <div class="table-responsive overflow-visible">
+              <table class="table table-vcenter">
+                <thead>
+                  <tr>
+                    <th scope="col">Servicio</th>
+                    <th scope="col">Cantidad</th>
+                    <th scope="col"><span class="visually-hidden">Acciones</span></th>
+                  </tr>
+                </thead>
+                <tbody id="reservation-expected">
+                  {% for item_form in formset %}
+                    {% include "reservations/partials/expected_row.html" with form=item_form %}
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+            <button
+              type="button"
+              class="btn"
+              hx-get="{% url 'reservas:previsto_fila' %}"
+              hx-target="#reservation-expected"
+              hx-swap="beforeend"
+              hx-vals="js:{index: document.getElementById('id_expected-TOTAL_FORMS').value}"
+            >
+              Agregar servicio
+            </button>
+            <div class="mt-3">
+              <button type="submit" class="btn btn-primary">Guardar</button>
+            </div>
           </form>
         </div>
       </div>
@@ -76,6 +115,27 @@
 
       document.body.addEventListener("htmx:sendError", onLookupTransportError);
       document.body.addEventListener("htmx:timeout", onLookupTransportError);
+
+      var form = document.getElementById("reservation-form");
+      if (!form) {
+        return;
+      }
+      form.addEventListener("click", function (event) {
+        var button = event.target.closest("[data-remove-item]");
+        if (!button || !form.contains(button)) {
+          return;
+        }
+        var row = button.closest("[data-item-row]");
+        if (!row) {
+          return;
+        }
+        var deleter = row.querySelector("input[name$=-DELETE]");
+        if (!deleter) {
+          return;
+        }
+        deleter.checked = true;
+        row.hidden = true;
+      });
     })();
   </script>
 {% endblock %}
