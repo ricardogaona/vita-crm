@@ -12,6 +12,10 @@ _Avoid_: cliente, paciente
 A clienta the salon has withdrawn from current care while keeping her history.
 _Avoid_: eliminada
 
+**Servicio**:
+A catalog item the salon offers. An atención records the servicios actually performed, each with a quantity.
+_Avoid_: tratamiento, producto
+
 **Atención**:
 A visit in which the salon actually served a clienta. It may be linked to the reserva that booked that visit, and then it falls on the same calendar day as that reserva.
 _Avoid_: servicio, servicios realizados, turno, cita
@@ -43,6 +47,18 @@ _Avoid_: no-show, falta
 **Reserva futura**:
 A reserva confirmada dated today or on a later calendar day.
 _Avoid_: reserva abierta
+
+**Seña**:
+The amount a clienta already left with the salon when booking a reserva. It is optional, zero or positive, recorded by the salon, and not calculated by the system. A blank seña means nothing was left in advance. An atención with no reserva has no seña.
+_Avoid_: depósito, anticipo, pago
+
+**Saldo a cobrar**:
+The amount still due at an atención after subtracting the seña of its reserva. It is never negative. The atención still keeps its total.
+_Avoid_: resto, deuda, vuelto
+
+**Servicios previstos**:
+The catalog servicios, each with a quantity of at least one, that the salon expects to perform at a reserva. They are optional, carry no price, and are not an atención. The same servicio may appear more than once.
+_Avoid_: servicios de la reserva, servicios opcionales
 
 **Ciclo de seguimiento**:
 The span that one atención opens for a clienta and that her next atención closes. It admits a single contacto.
