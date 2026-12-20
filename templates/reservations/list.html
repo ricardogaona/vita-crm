@@ -63,7 +63,7 @@
             {% for reservation in page_obj %}
               <tr>
                 <td>
-                  <a href="{% url 'reservas:detalle' reservation.pk %}">{{ reservation.client }}</a>
+                  <a href="{% url 'reservas:detalle' reservation.pk %}?volver={{ list_return }}">{{ reservation.client }}</a>
                 </td>
                 <td>{{ reservation.scheduled_at|date:"j/n/Y H:i" }}</td>
                 <td>

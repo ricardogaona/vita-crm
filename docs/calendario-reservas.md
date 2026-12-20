@@ -55,7 +55,7 @@ La ruta `calendario/` se registra antes de `<int:pk>/`.
 
 ## Navegación
 
-El listado, en `/reservas/`, suma el botón «Calendario». Ese botón abre el mes de hoy. El calendario tiene el enlace «Listado», que vuelve a `/reservas/`, y a su derecha el botón «Nueva reserva», que abre `/reservas/nueva/`. El menú lateral «Reservas» sigue abriendo el listado y permanece activo en el calendario, porque la ruta pertenece al mismo módulo.
+El menú lateral «Reservas» abre el calendario del mes de hoy y permanece activo en el listado, porque la ruta pertenece al mismo módulo. El listado, en `/reservas/`, suma el botón «Calendario». Ese botón abre el mes de hoy. El calendario tiene el enlace «Listado», que vuelve a `/reservas/`, y a su derecha el botón «Nueva reserva», que abre `/reservas/nueva/`.
 
 El calendario tiene una fecha de referencia. Mes muestra el mes de esa fecha. Semana muestra la semana de lunes a domingo que contiene esa fecha. Día muestra esa fecha.
 
@@ -69,7 +69,7 @@ Al mover un mes, si el día de referencia no existe en el mes destino, la fecha 
 
 Tocar el número de un día, en el mes o en la semana, abre la vista de ese día. Un día vacío también se abre.
 
-La línea de una reserva abre su ficha. El enlace lleva `volver` con la dirección del calendario desde el que se abrió, incluida la vista y la fecha. La ficha, cuando `volver` es una dirección de este calendario, usa esa dirección como camino de vuelta. Si `volver` falta o no es una dirección de este calendario, la ficha vuelve al listado, como ahora. El contenido de la ficha no cambia. `volver` solo acepta esa dirección interna.
+La línea de una reserva abre su ficha. El enlace lleva `volver` con la dirección del calendario desde el que se abrió, incluida la vista y la fecha. En el listado, el enlace de la ficha lleva `volver` con la dirección actual del listado, incluidos la búsqueda, la fecha, el estado y el tamaño de página. La ficha, cuando `volver` es una dirección de este calendario o de este listado, usa esa dirección como camino de vuelta. Si `volver` falta o no es una de esas direcciones, la ficha vuelve al calendario del mes de hoy. Cancelar el alta y eliminar una reserva también vuelven a ese mes. El contenido de la ficha no cambia. `volver` solo acepta esas direcciones internas.
 
 El día de hoy se distingue en las tres vistas. El número de hoy se ve marcado. Las reservas de ese día no cambian.
 
@@ -135,7 +135,8 @@ Las pruebas viven en `reservations/tests.py`, con el mismo estilo que el resto d
 - Anterior, Siguiente, Hoy y el cambio de vista conservan la fecha acordada
 - tocar el número de un día abre la vista de ese día
 - la ficha abierta desde el calendario vuelve a esa vista y esa fecha
-- la ficha abierta sin `volver` válido sigue volviendo al listado
+- la ficha abierta desde el listado vuelve a ese listado
+- la ficha abierta sin `volver` válido vuelve al calendario del mes de hoy
 - una semana sin reservas muestra los siete días y el aviso, sin filas de horas
 - un día sin reservas muestra el aviso de la vista de día
 - dos reservas a la misma hora quedan en orden de creación

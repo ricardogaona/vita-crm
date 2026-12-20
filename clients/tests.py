@@ -594,7 +594,10 @@ class ClientPageSizeTests(TestCase):
         response = self.client.get(reverse("clientes:lista"), {"page_size": "20"})
 
         for name in LIST_PATHS:
-            self.assertContains(response, f'href="{reverse(name)}?page_size=10"')
+            if name == "reservas:lista":
+                self.assertContains(response, f'href="{reverse("reservas:calendario")}"')
+            else:
+                self.assertContains(response, f'href="{reverse(name)}?page_size=10"')
 
     def test_opening_and_leaving_a_client_uses_ten_rows(self):
         client = Client.objects.create(first_name="Ana", last_name="Gomez")

@@ -13,7 +13,7 @@ from django.views.decorators.vary import vary_on_headers
 
 from clients.forms import ClientForm
 from clients.models import Client
-from ui.lists import default_list_url, paginate
+from ui.lists import PAGE_SIZES, paginate
 
 from .forms import ReservationForm
 from .models import Reservation, StatusChoices
@@ -123,8 +123,18 @@ def _week_label(start, end):
     )
 
 
-def _calendar_return_path(raw):
-    """Acepta solo la dirección interna del calendario, con vista y fecha si son válidas."""
+def _reservations_home():
+    return reverse("reservas:calendario")
+
+
+def _detail_url(pk, return_path=None):
+    detail = reverse("reservas:detalle", kwargs={"pk": pk})
+    if not return_path:
+        return detail
+    return f"{detail}?volver={quote(return_path, safe='')}"
+
+
+def _safe_internal_path(raw):
     text = (raw or "").strip()
     if not text or not text.startswith("/") or text.startswith("//") or "\\" in text:
         return None
@@ -135,6 +145,41 @@ def _calendar_return_path(raw):
         match = resolve(parsed.path)
     except Resolver404:
         return None
+    return parsed, match
+
+
+def _list_return_path(parsed):
+    query = parse_qs(parsed.query, keep_blank_values=False)
+    params = []
+    q = query.get("q") or []
+    if len(q) == 1 and q[0].strip():
+        params.append(("q", q[0].strip()))
+    fecha = query.get("fecha") or []
+    if len(fecha) == 1 and _parse_date(fecha[0])[0] is not None:
+        params.append(("fecha", fecha[0]))
+    estado = query.get("estado") or []
+    if len(estado) == 1 and estado[0] in StatusChoices.values:
+        params.append(("estado", estado[0]))
+    page_size = query.get("page_size") or []
+    if len(page_size) == 1 and page_size[0] in PAGE_SIZES:
+        params.append(("page_size", page_size[0]))
+    page = query.get("page") or []
+    if len(page) == 1 and page[0].isdigit() and int(page[0]) >= 1:
+        params.append(("page", page[0]))
+    path = reverse("reservas:lista")
+    if not params:
+        return path
+    return f"{path}?{urlencode(params)}"
+
+
+def _calendar_return_path(raw):
+    """Acepta la dirección interna del calendario o del listado, sin parámetros ajenos."""
+    resolved = _safe_internal_path(raw)
+    if resolved is None:
+        return None
+    parsed, match = resolved
+    if match.view_name == "reservas:lista":
+        return _list_return_path(parsed)
     if match.view_name != "reservas:calendario":
         return None
     query = parse_qs(parsed.query, keep_blank_values=False)
@@ -164,10 +209,9 @@ def _calendar_reservations(start, end):
 
 
 def _calendar_entry(reservation, return_path):
-    detail = reverse("reservas:detalle", kwargs={"pk": reservation.pk})
     return {
         "reservation": reservation,
-        "href": f"{detail}?volver={return_path}",
+        "href": f"{reverse('reservas:detalle', kwargs={'pk': reservation.pk})}?volver={return_path}",
     }
 
 
@@ -176,7 +220,7 @@ def _calendar_page(description):
         "Calendario",
         description,
         [
-            {"label": "Reservas", "url": default_list_url("reservas:lista")},
+            {"label": "Reservas", "url": _reservations_home()},
             {"label": "Calendario"},
         ],
     )
@@ -256,6 +300,7 @@ def reservation_list(request):
             "fecha": fecha,
             "status_choices": StatusChoices.choices,
             "page_obj": page_obj,
+            "list_return": quote(request.get_full_path(), safe=""),
         }
     )
     return render(request, "reservations/list.html", context)
@@ -414,7 +459,7 @@ def reservation_create(request):
         "Nueva reserva",
         "Elegí la clienta, la fecha y el estado.",
         [
-            {"label": "Reservas", "url": default_list_url("reservas:lista")},
+            {"label": "Reservas", "url": _reservations_home()},
             {"label": "Nueva"},
         ],
     )
@@ -423,7 +468,7 @@ def reservation_create(request):
             "form": form,
             "selected_client": selected,
             "client_value": client_value,
-            "cancel_url": default_list_url("reservas:lista"),
+            "cancel_url": _reservations_home(),
         }
     )
     return render(request, "reservations/form.html", context)
@@ -435,9 +480,8 @@ def reservation_detail(request, pk):
         Reservation.objects.select_related("client"),
         pk=pk,
     )
-    back = _calendar_return_path(request.GET.get("volver")) or default_list_url(
-        "reservas:lista"
-    )
+    volver = _calendar_return_path(request.GET.get("volver"))
+    back = volver or _reservations_home()
     context = _page(
         str(reservation),
         "Datos de la reserva.",
@@ -450,6 +494,12 @@ def reservation_detail(request, pk):
         {
             "reservation": reservation,
             "performed_service": _performed_service(reservation),
+            "edit_url": (
+                f"{reverse('reservas:editar', kwargs={'pk': reservation.pk})}"
+                f"?volver={quote(volver, safe='')}"
+                if volver
+                else reverse("reservas:editar", kwargs={"pk": reservation.pk})
+            ),
         }
     )
     return render(request, "reservations/detail.html", context)
@@ -458,12 +508,16 @@ def reservation_detail(request, pk):
 @require_http_methods(["GET", "POST"])
 def reservation_edit(request, pk):
     reservation = get_object_or_404(Reservation.objects.select_related("client"), pk=pk)
+    volver = _calendar_return_path(
+        request.GET.get("volver") or request.POST.get("volver")
+    )
+    detail_url = _detail_url(reservation.pk, volver)
     if request.method != "POST" and reservation.has_performed_services():
         messages.error(
             request,
             "No se puede editar esta reserva porque tiene servicios realizados.",
         )
-        return redirect("reservas:detalle", pk=reservation.pk)
+        return redirect(detail_url)
     if request.method == "POST":
         with transaction.atomic():
             Client.objects.lock_for_update(
@@ -480,12 +534,12 @@ def reservation_edit(request, pk):
                     request,
                     "No se puede editar esta reserva porque tiene servicios realizados.",
                 )
-                return redirect("reservas:detalle", pk=reservation.pk)
+                return redirect(detail_url)
             form = ReservationForm(request.POST, instance=reservation)
             if form.is_valid():
                 reservation = form.save()
                 messages.success(request, f"Se actualizó la reserva de {reservation.client}.")
-                return redirect("reservas:detalle", pk=reservation.pk)
+                return redirect(_detail_url(reservation.pk, volver))
     else:
         form = ReservationForm(instance=reservation)
     selected, client_value = _selected_client(form)
@@ -493,10 +547,10 @@ def reservation_edit(request, pk):
         f"Editar {reservation}",
         "Los cambios quedan en la reserva.",
         [
-            {"label": "Reservas", "url": default_list_url("reservas:lista")},
+            {"label": "Reservas", "url": volver or _reservations_home()},
             {
                 "label": str(reservation),
-                "url": reverse("reservas:detalle", kwargs={"pk": reservation.pk}),
+                "url": detail_url,
             },
             {"label": "Editar"},
         ],
@@ -507,7 +561,7 @@ def reservation_edit(request, pk):
             "reservation": reservation,
             "selected_client": selected,
             "client_value": client_value,
-            "cancel_url": reverse("reservas:detalle", kwargs={"pk": reservation.pk}),
+            "cancel_url": detail_url,
         }
     )
     return render(request, "reservations/form.html", context)
@@ -525,7 +579,7 @@ def reservation_delete(request, pk):
     name = str(reservation.client)
     reservation.delete()
     messages.success(request, f"Se eliminó la reserva de {name}.")
-    return redirect(default_list_url("reservas:lista"))
+    return redirect(_reservations_home())
 
 
 @vary_on_headers("HX-Request")

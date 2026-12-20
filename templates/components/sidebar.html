@@ -44,7 +44,7 @@
         <li class="nav-item">
           <a
             class="nav-link{% if request.resolver_match.namespace == 'reservas' %} active{% endif %}"
-            href="{% list_url 'reservas:lista' %}"
+            href="{% url 'reservas:calendario' %}"
             {% if request.resolver_match.namespace == 'reservas' %}aria-current="page"{% endif %}
           >
             <span class="nav-link-icon">
