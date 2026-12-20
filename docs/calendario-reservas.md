@@ -16,10 +16,11 @@ Queda fuera de este alcance:
 
 - servicio previsto, seña, pago, profesional y duración
 - horario del local, días cerrados, horarios especiales y disponibilidad
-- crear, editar, mover o eliminar una reserva desde el calendario
+- crear una reserva tocando un día o un hueco vacío del calendario
+- editar, mover o eliminar una reserva desde el calendario
 - buscar una clienta desde el calendario
 
-El alta, la edición y la baja siguen en el listado y en el formulario. Un hueco vacío no crea una reserva. La búsqueda por nombre, teléfono o documento sigue en el listado.
+El encabezado del calendario tiene el botón «Nueva reserva», que abre el mismo formulario de alta que el listado. La edición y la baja siguen en el listado y en el formulario. Un hueco vacío no crea una reserva. La búsqueda por nombre, teléfono o documento sigue en el listado.
 
 No hay modelo nuevo ni migración. El glosario no cambia: el calendario es una vista de la reserva.
 
@@ -54,7 +55,7 @@ La ruta `calendario/` se registra antes de `<int:pk>/`.
 
 ## Navegación
 
-El listado, en `/reservas/`, suma el botón «Calendario». Ese botón abre el mes de hoy. El calendario tiene el enlace «Listado», que vuelve a `/reservas/`. El menú lateral «Reservas» sigue abriendo el listado y permanece activo en el calendario, porque la ruta pertenece al mismo módulo.
+El listado, en `/reservas/`, suma el botón «Calendario». Ese botón abre el mes de hoy. El calendario tiene el enlace «Listado», que vuelve a `/reservas/`, y a su derecha el botón «Nueva reserva», que abre `/reservas/nueva/`. El menú lateral «Reservas» sigue abriendo el listado y permanece activo en el calendario, porque la ruta pertenece al mismo módulo.
 
 El calendario tiene una fecha de referencia. Mes muestra el mes de esa fecha. Semana muestra la semana de lunes a domingo que contiene esa fecha. Día muestra esa fecha.
 
@@ -118,6 +119,7 @@ Textos de la pantalla:
 - vistas: Mes, Semana, Día
 - período: Anterior, Siguiente, Hoy
 - vuelta: Listado
+- alta: Nueva reserva
 - semana vacía: No hay reservas esta semana.
 - día vacío: No hay reservas este día.
 
@@ -138,6 +140,7 @@ Las pruebas viven en `reservations/tests.py`, con el mismo estilo que el resto d
 - un día sin reservas muestra el aviso de la vista de día
 - dos reservas a la misma hora quedan en orden de creación
 - el mes incluye los días vecinos que completan la primera y la última semana
+- el calendario muestra el botón «Nueva reserva» y no muestra la búsqueda
 - sin sesión, el calendario redirige al login
 
 La zona de las pruebas es la del sistema, Buenos Aires.

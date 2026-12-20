@@ -4,6 +4,10 @@
 
 {% block page_actions %}
   <a class="btn" href="{% url 'reservas:lista' %}">Listado</a>
+  <a class="btn btn-primary" href="{% url 'reservas:nueva' %}">
+    <i class="ti ti-plus" aria-hidden="true"></i>
+    Nueva reserva
+  </a>
 {% endblock %}
 
 {% block dashboard_content %}

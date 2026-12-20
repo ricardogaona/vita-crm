@@ -949,15 +949,15 @@ class ReservationCalendarTests(TestCase):
                 self.assertIn(f'href="{list_href}"', crumbs)
                 self.assertNotIn("calendario", crumbs)
 
-    def test_calendar_does_not_create_or_search(self):
+    def test_calendar_has_create_action_and_does_not_search(self):
         listed = self.client.get(reverse("reservas:lista"), follow=True)
         calendar = self.client.get(reverse("reservas:calendario"))
 
         self.assertContains(listed, "Nueva reserva")
         self.assertContains(listed, 'name="q"')
         self.assertContains(listed, 'name="estado"')
-        self.assertNotContains(calendar, "Nueva reserva")
-        self.assertNotContains(calendar, reverse("reservas:nueva"))
+        self.assertContains(calendar, "Nueva reserva")
+        self.assertContains(calendar, f'href="{reverse("reservas:nueva")}"')
         self.assertNotContains(calendar, 'name="q"')
         self.assertNotContains(calendar, 'name="estado"')
         self.assertNotContains(calendar, "Buscar")
