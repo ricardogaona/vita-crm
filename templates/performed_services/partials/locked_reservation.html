@@ -1,0 +1,12 @@
+<div class="mb-3">
+  <div class="form-label">Reserva</div>
+  <p class="form-control-plaintext mb-0">{{ locked_reservation }}</p>
+  <input type="hidden" name="reservation" id="id_reservation" value="{{ locked_reservation.pk }}">
+  {% if reservation_errors %}
+    <div class="invalid-feedback d-block" id="id_reservation-error">
+      {% for error in reservation_errors %}
+        <div>{{ error }}</div>
+      {% endfor %}
+    </div>
+  {% endif %}
+</div>

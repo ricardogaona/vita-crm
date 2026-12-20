@@ -1,5 +1,6 @@
 import re
 from datetime import datetime
+from urllib.parse import quote
 
 from django.contrib import messages
 from django.db import IntegrityError, transaction
@@ -14,6 +15,7 @@ from clients.forms import ClientForm
 from clients.models import Client
 from professionals.models import Professional
 from reservations.models import Reservation, StatusChoices
+from reservations.views import calendar_return_path, reservation_detail_url
 from services.models import Service
 from ui.lists import default_list_url, paginate
 
@@ -28,6 +30,7 @@ from .scheduling import attention_day, eligible_reservations, parse_performed_at
 
 SEARCH_LIMIT = 20
 PREFIX_RE = re.compile(r"items-\d+")
+CANNOT_ORIGINATE = "Esta reserva no puede originar una atención."
 
 
 def _page(title, description, breadcrumbs):
@@ -136,6 +139,7 @@ def _form_context(form, formset, cancel_url):
         "lookup_day": _lookup_day(form["performed_at"].value()),
         "services_subtotal": services_subtotal,
         "grand_total": grand_total,
+        "locked_reservation": form.locked_reservation,
     }
 
 
@@ -190,13 +194,18 @@ def _refresh_reservation_choices(form, request, attention):
     form.selected_reservation = None
 
 
-def _bind_attention(request, attention):
+def _bind_attention(request, attention, data=None, locked_reservation=None):
+    posted = data if data is not None else request.POST
     Client.objects.lock_for_update(
-        _posted_client_id(request.POST),
+        _posted_client_id(posted),
         attention.client_id if attention.pk else None,
     )
-    form = PerformedServiceForm(request.POST, instance=attention)
-    formset = build_item_formset(request.POST, instance=attention)
+    form = PerformedServiceForm(
+        posted,
+        instance=attention,
+        locked_reservation=locked_reservation,
+    )
+    formset = build_item_formset(posted, instance=attention)
     if form.is_valid() and formset.is_valid():
         try:
             return _save_attention(form, formset), form, formset
@@ -264,6 +273,82 @@ def performed_service_create(request):
         ],
     )
     context.update(_form_context(form, formset, default_list_url("atenciones:lista")))
+    return render(request, "performed_services/form.html", context)
+
+
+def _reservation_attention_return(request, reservation):
+    volver = calendar_return_path(
+        request.GET.get("volver") or request.POST.get("volver")
+    )
+    detail_url = reservation_detail_url(reservation.pk, volver)
+    create_url = reverse(
+        "atenciones:nueva_desde_reserva",
+        kwargs={"pk": reservation.pk},
+    )
+    if volver:
+        create_url = f"{create_url}?volver={quote(volver, safe='')}"
+    return volver, detail_url, create_url
+
+
+def _refuse_reservation_attention(request, detail_url):
+    messages.error(request, CANNOT_ORIGINATE)
+    return redirect(detail_url)
+
+
+@require_http_methods(["GET", "POST"])
+def performed_service_create_from_reservation(request, pk):
+    reservation = get_object_or_404(
+        Reservation.objects.select_related("client"),
+        pk=pk,
+    )
+    volver, detail_url, create_url = _reservation_attention_return(request, reservation)
+    attention = PerformedService()
+    if request.method == "POST":
+        with transaction.atomic():
+            reservation = (
+                Reservation.objects.select_for_update()
+                .select_related("client")
+                .get(pk=reservation.pk)
+            )
+            if not reservation.can_originate_attention():
+                return _refuse_reservation_attention(request, detail_url)
+            posted = request.POST.copy()
+            posted["client"] = str(reservation.client_id)
+            posted["reservation"] = str(reservation.pk)
+            saved, form, formset = _bind_attention(
+                request,
+                attention,
+                data=posted,
+                locked_reservation=reservation,
+            )
+            if saved is not None:
+                messages.success(request, f"Se registró la atención de {saved.client}.")
+                return redirect("atenciones:detalle", pk=saved.pk)
+            if not reservation.can_originate_attention():
+                return _refuse_reservation_attention(request, detail_url)
+    else:
+        if not reservation.can_originate_attention():
+            return _refuse_reservation_attention(request, detail_url)
+        form = PerformedServiceForm(
+            instance=attention,
+            locked_reservation=reservation,
+        )
+        formset = build_item_formset(instance=attention)
+    context = _page(
+        "Nueva atención",
+        "Registrá la atención de esta reserva.",
+        [
+            {
+                "label": "Reservas",
+                "url": volver or reverse("reservas:calendario"),
+            },
+            {"label": str(reservation), "url": detail_url},
+            {"label": "Nueva atención"},
+        ],
+    )
+    context.update(_form_context(form, formset, detail_url))
+    context["create_url"] = create_url
+    context["volver"] = volver or ""
     return render(request, "performed_services/form.html", context)
 
 

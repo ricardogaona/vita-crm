@@ -78,7 +78,7 @@
 
       <div class="card mt-3">
         <div class="card-header">
-          <h3 class="card-title">Servicios realizados</h3>
+          <h3 class="card-title">Atención</h3>
         </div>
         {% if performed_service %}
           <div class="card-body">
@@ -86,9 +86,16 @@
               <a href="{% url 'atenciones:detalle' performed_service.pk %}">{{ performed_service }}</a>
             </p>
           </div>
+        {% elif can_create_attention %}
+          <div class="card-body">
+            {% include "components/empty_state.html" with title="Sin atención" message="Esta reserva todavía no tiene atención." icon="ti-calendar" %}
+            <div class="text-center mt-3">
+              <a class="btn btn-primary" href="{{ create_attention_url }}">Crear atención</a>
+            </div>
+          </div>
         {% else %}
           <div class="card-body">
-            {% include "components/empty_state.html" with title="Sin servicios" message="Esta reserva todavía no tiene servicios realizados." icon="ti-calendar" %}
+            {% include "components/empty_state.html" with title="Sin atención" message="Esta reserva no tiene atención." icon="ti-calendar" %}
           </div>
         {% endif %}
       </div>

@@ -78,3 +78,12 @@ class Reservation(models.Model):
         from performed_services.models import PerformedService
 
         return PerformedService.objects.filter(reservation_id=self.pk).exists()
+
+    def can_originate_attention(self):
+        """True si la ficha puede abrir el alta de la atención de esta reserva."""
+        if self.status != StatusChoices.CONFIRMED:
+            return False
+        if self.has_performed_services():
+            return False
+        day = timezone.localtime(self.scheduled_at).date()
+        return day <= timezone.localdate()

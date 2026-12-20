@@ -127,7 +127,7 @@ def _reservations_home():
     return reverse("reservas:calendario")
 
 
-def _detail_url(pk, return_path=None):
+def reservation_detail_url(pk, return_path=None):
     detail = reverse("reservas:detalle", kwargs={"pk": pk})
     if not return_path:
         return detail
@@ -172,7 +172,7 @@ def _list_return_path(parsed):
     return f"{path}?{urlencode(params)}"
 
 
-def _calendar_return_path(raw):
+def calendar_return_path(raw):
     """Acepta la dirección interna del calendario o del listado, sin parámetros ajenos."""
     resolved = _safe_internal_path(raw)
     if resolved is None:
@@ -481,7 +481,7 @@ def reservation_detail(request, pk):
         Reservation.objects.select_related("client"),
         pk=pk,
     )
-    volver = _calendar_return_path(request.GET.get("volver"))
+    volver = calendar_return_path(request.GET.get("volver"))
     back = volver or _reservations_home()
     context = _page(
         str(reservation),
@@ -491,10 +491,22 @@ def reservation_detail(request, pk):
             {"label": str(reservation)},
         ],
     )
+    performed_service = _performed_service(reservation)
+    can_create_attention = (
+        performed_service is None and reservation.can_originate_attention()
+    )
+    create_attention_url = reverse(
+        "atenciones:nueva_desde_reserva",
+        kwargs={"pk": reservation.pk},
+    )
+    if volver:
+        create_attention_url = f"{create_attention_url}?volver={quote(volver, safe='')}"
     context.update(
         {
             "reservation": reservation,
-            "performed_service": _performed_service(reservation),
+            "performed_service": performed_service,
+            "can_create_attention": can_create_attention,
+            "create_attention_url": create_attention_url,
             "edit_url": (
                 f"{reverse('reservas:editar', kwargs={'pk': reservation.pk})}"
                 f"?volver={quote(volver, safe='')}"
@@ -509,14 +521,14 @@ def reservation_detail(request, pk):
 @require_http_methods(["GET", "POST"])
 def reservation_edit(request, pk):
     reservation = get_object_or_404(Reservation.objects.select_related("client"), pk=pk)
-    volver = _calendar_return_path(
+    volver = calendar_return_path(
         request.GET.get("volver") or request.POST.get("volver")
     )
-    detail_url = _detail_url(reservation.pk, volver)
+    detail_url = reservation_detail_url(reservation.pk, volver)
     if request.method != "POST" and reservation.has_performed_services():
         messages.error(
             request,
-            "No se puede editar esta reserva porque tiene servicios realizados.",
+            "No se puede editar esta reserva porque ya tiene una atención.",
         )
         return redirect(detail_url)
     if request.method == "POST":
@@ -533,14 +545,14 @@ def reservation_edit(request, pk):
             if reservation.has_performed_services():
                 messages.error(
                     request,
-                    "No se puede editar esta reserva porque tiene servicios realizados.",
+                    "No se puede editar esta reserva porque ya tiene una atención.",
                 )
                 return redirect(detail_url)
             form = ReservationForm(request.POST, instance=reservation)
             if form.is_valid():
                 reservation = form.save()
                 messages.success(request, f"Se actualizó la reserva de {reservation.client}.")
-                return redirect(_detail_url(reservation.pk, volver))
+                return redirect(reservation_detail_url(reservation.pk, volver))
     else:
         form = ReservationForm(instance=reservation)
     selected, client_value = _selected_client(form)
@@ -574,7 +586,7 @@ def reservation_delete(request, pk):
     if reservation.has_performed_services():
         messages.error(
             request,
-            "No se puede eliminar esta reserva porque tiene servicios realizados.",
+            "No se puede eliminar esta reserva porque ya tiene una atención.",
         )
         return redirect("reservas:detalle", pk=reservation.pk)
     name = str(reservation.client)
