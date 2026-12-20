@@ -200,11 +200,14 @@ class PendienteListTests(TestCase):
 
         self.assertNotContains(self.open_list(), "Retirada, Ana")
 
-    def test_a_clienta_without_marketing_consent_stays_off_the_list(self):
+    def test_a_clienta_without_marketing_consent_is_pendiente(self):
         client = self.make_client("Ana", "Privada", marketing_consent=False)
         self.make_attention(client, 40, 10)
 
-        self.assertNotContains(self.open_list(), "Privada, Ana")
+        self.assertEqual(
+            table_rows(self.open_list().content),
+            ["Privada, Ana 0981111222 6/5/2026 Abrir Whatsapp Marcar contactada"],
+        )
 
     def test_an_empty_phone_does_not_remove_her(self):
         client = self.make_client("Ana", "SinNumero", phone="")
@@ -962,7 +965,7 @@ class PendienteListTests(TestCase):
         )
         self.assertNotContains(self.open_list(estado="contactada"), "Nueva, Ana")
 
-    def test_removing_consentimiento_or_marking_her_inactiva_and_restoring_both(self):
+    def test_removing_consentimiento_keeps_her_and_marking_her_inactiva_takes_her_off(self):
         client = self.make_client("Ana", "Pausa", phone="0981111222")
         attention = self.make_attention(client, 40, 10)
         self._post("marcar", client.pk, at=MARKED_AT)
@@ -971,7 +974,7 @@ class PendienteListTests(TestCase):
         self.assertRedirects(
             without_consent, reverse("clientes:detalle", kwargs={"pk": client.pk})
         )
-        self._assert_off_both_lists("Pausa, Ana")
+        self._assert_contactada("Pausa, Ana", attention)
 
         restored_consent = self._save_client(client, active=True, consent=True)
         self.assertRedirects(
@@ -987,7 +990,7 @@ class PendienteListTests(TestCase):
         self.assertRedirects(withdrawn, reverse("clientes:detalle", kwargs={"pk": client.pk}))
         self._assert_off_both_lists("Pausa, Ana")
 
-        restored = self._save_client(client, active=True, consent=True)
+        restored = self._save_client(client, active=True, consent=False)
         self.assertRedirects(restored, reverse("clientes:detalle", kwargs={"pk": client.pk}))
         self._assert_contactada("Pausa, Ana", attention)
 

@@ -37,7 +37,7 @@ The record that the salon reached a clienta about the atención that opened that
 _Avoid_: seguimiento, mensaje
 
 **Elegible**:
-A clienta activa with consentimiento de marketing, whose latest atención is old enough to follow up, and who has no reserva futura.
+A clienta activa whose latest atención is old enough to follow up, and who has no reserva futura.
 _Avoid_: pendiente, contactada
 
 **Pendiente**:
