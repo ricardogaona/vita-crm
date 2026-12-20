@@ -666,7 +666,8 @@ class PerformedServiceViewTests(TestCase):
         reservation_page = self.client.get(
             reverse("reservas:detalle", kwargs={"pk": self.reservation.pk})
         )
-        self.assertContains(reservation_page, "Esta reserva todavía no tiene servicios realizados.")
+        self.assertContains(reservation_page, "Esta reserva todavía no tiene atención.")
+        self.assertContains(reservation_page, "Crear atención")
 
     def test_deleting_the_attention_reopens_the_reservation_it_marked_attended(self):
         self._confirm()
@@ -1496,6 +1497,315 @@ class PerformedServiceViewTests(TestCase):
         )
         self.assertContains(found, 'hx-disabled-elt="#attention-save"')
         self.assertContains(found, 'hx-sync="#attention-reservation-slot:replace"')
+
+
+class CreateAttentionFromReservationTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user("visitante", password="clave-segura")
+        self.client.force_login(self.user)
+        self.client_record = make_client(phone="+595981555", identification_number="1234567")
+        self.other_client = make_client(first_name="Beatriz", last_name="Diaz")
+        self.professional = make_professional()
+        self.other_professional = make_professional(
+            first_name="Marta",
+            last_name="Ortiz",
+            identification_number="1010101",
+            email="marta@example.com",
+        )
+        self.manicure = make_service()
+        self.pedicure = make_service(code="PED-001", name="Pedicura", price_gs=90000)
+        self.reservation = make_reservation(self.client_record)
+        self.create_url = reverse(
+            "atenciones:nueva_desde_reserva",
+            kwargs={"pk": self.reservation.pk},
+        )
+        self.detail_url = reverse("reservas:detalle", kwargs={"pk": self.reservation.pk})
+
+    def _payload(self, **overrides):
+        data = {
+            "reservation": str(self.reservation.pk),
+            "client": str(self.client_record.pk),
+            "professional": str(self.professional.pk),
+            "performed_at": "2026-03-15T16:30",
+            "notes": "Ventana",
+            "additional_charge_gs": "15000",
+            "additional_charge_description": "Diseño personalizado",
+            **management(2),
+            **item_data(0, self.manicure, 70000),
+            **item_data(1, self.pedicure, 90000),
+        }
+        data.update(overrides)
+        return data
+
+    def _crumbs(self, response):
+        html = response.content.decode()
+        return html.split('aria-label="Migas de pan"', 1)[1].split("</nav>", 1)[0]
+
+    def test_anonymous_user_goes_to_login(self):
+        self.client.logout()
+        response = self.client.get(self.create_url)
+
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("/admin/login/", response.url)
+
+    def test_form_opens_locked_to_the_reservation(self):
+        frozen = aware(2026, 3, 15, 10, 0)
+        with patch("django.utils.timezone.now", return_value=frozen):
+            response = self.client.get(self.create_url)
+        html = response.content.decode()
+        crumbs = self._crumbs(response)
+
+        self.assertContains(response, "2026-03-15T15:00")
+        self.assertContains(response, "Gomez, Ana")
+        self.assertContains(response, f'name="client"')
+        self.assertContains(response, f'value="{self.client_record.pk}"')
+        self.assertContains(response, f'name="reservation"')
+        self.assertContains(response, f'value="{self.reservation.pk}"')
+        self.assertNotContains(response, 'id="id_client_search"')
+        self.assertNotContains(response, "Elegí una reserva")
+        self.assertNotContains(response, "Elegí la clienta, la profesional y los servicios.")
+        self.assertContains(response, "Registrá la atención de esta reserva.")
+        self.assertIn(f'href="{reverse("reservas:calendario")}"', crumbs)
+        self.assertIn(f'href="{self.detail_url}"', crumbs)
+        self.assertIn("Nueva atención", crumbs)
+        self.assertContains(response, f'href="{self.detail_url}">Volver</a>')
+        form_html = html.split('id="attention-form"', 1)[1]
+        self.assertLess(form_html.index('id="id_performed_at"'), form_html.index("Gomez, Ana"))
+        self.assertContains(response, "Servicios realizados")
+        self.assertContains(response, '<select name="professional"')
+
+    def test_past_reservation_keeps_its_scheduled_moment(self):
+        self.reservation.scheduled_at = aware(2026, 3, 10, 9, 15)
+        self.reservation.save(update_fields=["scheduled_at", "updated_at"])
+        frozen = aware(2026, 3, 15, 10, 0)
+        with patch("django.utils.timezone.now", return_value=frozen):
+            response = self.client.get(self.create_url)
+
+        self.assertContains(response, "2026-03-10T09:15")
+
+    def test_hours_are_read_in_buenos_aires(self):
+        self.reservation.scheduled_at = aware(2026, 3, 15, 23, 30)
+        self.reservation.save(update_fields=["scheduled_at", "updated_at"])
+        frozen = aware(2026, 3, 15, 10, 0)
+        with patch("django.utils.timezone.now", return_value=frozen):
+            response = self.client.get(self.create_url)
+
+        self.assertContains(response, "2026-03-15T23:30")
+
+    def test_inactive_client_can_still_open_the_form(self):
+        self.client_record.is_active = False
+        self.client_record.save(update_fields=["is_active", "updated_at"])
+        frozen = aware(2026, 3, 15, 10, 0)
+        with patch("django.utils.timezone.now", return_value=frozen):
+            response = self.client.get(self.create_url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Gomez, Ana")
+        self.assertContains(response, "2026-03-15T15:00")
+
+    def test_volver_and_the_reservation_crumb_keep_the_calendar_return(self):
+        calendar = "/reservas/calendario/?vista=mes&fecha=2026-03-15"
+        opened = self.client.get(self.create_url, {"volver": calendar})
+        crumbs = self._crumbs(opened)
+        detail_with_return = f"{self.detail_url}?volver="
+
+        self.assertIn(detail_with_return, crumbs)
+        self.assertContains(opened, f"{self.detail_url}?volver=")
+        volver = opened.content.decode().split(f'href="{self.detail_url}?volver=', 1)[1]
+        volver = volver.split('"', 1)[0].replace("&amp;", "&")
+        ficha = self.client.get(f"{self.detail_url}?volver={volver}")
+        self.assertIn(f'href="{calendar}"'.replace("&", "&amp;"), self._crumbs(ficha))
+
+    def test_saving_marks_the_reservation_attended_and_opens_the_attention(self):
+        frozen = aware(2026, 3, 15, 18, 0)
+        with patch("django.utils.timezone.now", return_value=frozen):
+            response = self.client.post(self.create_url, self._payload(), follow=True)
+        attention = PerformedService.objects.get()
+        self.reservation.refresh_from_db()
+
+        self.assertContains(response, f"Se registró la atención de {self.client_record}.")
+        self.assertContains(response, "Reserva #")
+        self.assertContains(response, "Gs. 175.000")
+        self.assertEqual(attention.client, self.client_record)
+        self.assertEqual(attention.reservation, self.reservation)
+        self.assertEqual(
+            timezone.localtime(attention.performed_at),
+            aware(2026, 3, 15, 16, 30),
+        )
+        self.assertEqual(self.reservation.status, StatusChoices.ATTENDED)
+        self.assertEqual(
+            timezone.localtime(self.reservation.attended_at),
+            aware(2026, 3, 15, 16, 30),
+        )
+        ficha = self.client.get(self.detail_url)
+        self.assertContains(ficha, "16:30")
+        self.assertContains(
+            ficha,
+            reverse("atenciones:detalle", kwargs={"pk": attention.pk}),
+        )
+
+    def test_posted_client_and_reservation_cannot_change_the_visit(self):
+        other_reservation = make_reservation(
+            self.other_client,
+            scheduled_at=aware(2026, 3, 15, 11, 0),
+        )
+        frozen = aware(2026, 3, 15, 18, 0)
+        with patch("django.utils.timezone.now", return_value=frozen):
+            self.client.post(
+                self.create_url,
+                self._payload(
+                    client=str(self.other_client.pk),
+                    reservation=str(other_reservation.pk),
+                ),
+            )
+        attention = PerformedService.objects.get()
+        other_reservation.refresh_from_db()
+        self.reservation.refresh_from_db()
+
+        self.assertEqual(attention.client, self.client_record)
+        self.assertEqual(attention.reservation, self.reservation)
+        self.assertEqual(self.reservation.status, StatusChoices.ATTENDED)
+        self.assertEqual(other_reservation.status, StatusChoices.CONFIRMED)
+        self.assertFalse(
+            PerformedService.objects.filter(reservation=other_reservation).exists()
+        )
+
+    def test_another_day_is_rejected_on_the_form(self):
+        frozen = aware(2026, 3, 16, 10, 0)
+        with patch("django.utils.timezone.now", return_value=frozen):
+            response = self.client.post(
+                self.create_url,
+                self._payload(performed_at="2026-03-16T10:00"),
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Esa reserva es de otro día.")
+        self.assertContains(response, "Ventana")
+        self.assertContains(response, "GEL-001 — Manicura")
+        self.assertFalse(PerformedService.objects.exists())
+        self.reservation.refresh_from_db()
+        self.assertEqual(self.reservation.status, StatusChoices.CONFIRMED)
+
+    def test_form_errors_stay_on_the_form_when_the_reservation_is_still_eligible(self):
+        frozen = aware(2026, 3, 15, 18, 0)
+        with patch("django.utils.timezone.now", return_value=frozen):
+            response = self.client.post(
+                self.create_url,
+                self._payload(**item_data(0, self.manicure, 70000, quantity=0)),
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Ventana")
+        self.assertContains(response, "Gomez, Ana")
+        self.assertContains(response, "2026-03-15T16:30")
+        self.assertFalse(PerformedService.objects.exists())
+
+    def test_opening_an_ineligible_reservation_returns_to_the_ficha(self):
+        frozen = aware(2026, 3, 15, 10, 0)
+        self.reservation.status = StatusChoices.CANCELLED
+        self.reservation.save(update_fields=["status", "updated_at"])
+        with patch("django.utils.timezone.now", return_value=frozen):
+            response = self.client.get(self.create_url, follow=True)
+
+        self.assertContains(response, "Esta reserva no puede originar una atención.")
+        self.assertNotContains(response, 'name="performed_at"')
+        self.assertContains(response, "Esta reserva no tiene atención.")
+
+    def test_saving_an_ineligible_reservation_returns_to_the_ficha(self):
+        frozen = aware(2026, 3, 15, 18, 0)
+        self.reservation.status = StatusChoices.CANCELLED
+        self.reservation.save(update_fields=["status", "updated_at"])
+        with patch("django.utils.timezone.now", return_value=frozen):
+            response = self.client.post(self.create_url, self._payload(), follow=True)
+
+        self.assertContains(response, "Esta reserva no puede originar una atención.")
+        self.assertFalse(PerformedService.objects.exists())
+        self.assertNotContains(response, 'name="performed_at"')
+
+    def test_saving_when_the_attention_already_exists_shows_that_attention(self):
+        attention = PerformedService.objects.create(
+            client=self.client_record,
+            reservation=self.reservation,
+            professional=self.professional,
+            performed_at=aware(2026, 3, 15, 16, 0),
+        )
+        frozen = aware(2026, 3, 15, 18, 0)
+        with patch("django.utils.timezone.now", return_value=frozen):
+            response = self.client.post(self.create_url, self._payload(), follow=True)
+
+        self.assertEqual(PerformedService.objects.count(), 1)
+        self.assertContains(
+            response,
+            reverse("atenciones:detalle", kwargs={"pk": attention.pk}),
+        )
+        self.assertNotContains(response, 'name="performed_at"')
+
+    def test_opening_when_the_attention_already_exists_shows_that_attention(self):
+        attention = PerformedService.objects.create(
+            client=self.client_record,
+            reservation=self.reservation,
+            professional=self.professional,
+            performed_at=aware(2026, 3, 15, 16, 0),
+        )
+        response = self.client.get(self.create_url, follow=True)
+
+        self.assertContains(
+            response,
+            reverse("atenciones:detalle", kwargs={"pk": attention.pk}),
+        )
+        self.assertNotContains(response, "Crear atención")
+        self.assertNotContains(response, 'name="performed_at"')
+
+    def test_deleting_the_attention_offers_create_again_when_the_reservation_reopens(self):
+        frozen = aware(2026, 3, 15, 18, 0)
+        with patch("django.utils.timezone.now", return_value=frozen):
+            self.client.post(self.create_url, self._payload())
+            attention = PerformedService.objects.get()
+            self.client.post(reverse("atenciones:eliminar", kwargs={"pk": attention.pk}))
+            ficha = self.client.get(self.detail_url)
+
+        self.reservation.refresh_from_db()
+        self.assertEqual(self.reservation.status, StatusChoices.CONFIRMED)
+        self.assertContains(ficha, "Esta reserva todavía no tiene atención.")
+        self.assertContains(ficha, "Crear atención")
+
+    def test_deleting_the_attention_keeps_create_hidden_when_marked_attended_by_hand(self):
+        self.reservation.status = StatusChoices.ATTENDED
+        self.reservation.attended_at = aware(2026, 3, 15, 10, 0)
+        self.reservation.save(update_fields=["status", "attended_at", "updated_at"])
+        attention = PerformedService.objects.create(
+            client=self.client_record,
+            reservation=self.reservation,
+            professional=self.professional,
+            performed_at=aware(2026, 3, 15, 16, 0),
+        )
+        self.client.post(reverse("atenciones:eliminar", kwargs={"pk": attention.pk}))
+        ficha = self.client.get(self.detail_url)
+
+        self.reservation.refresh_from_db()
+        self.assertEqual(self.reservation.status, StatusChoices.ATTENDED)
+        self.assertContains(ficha, "Esta reserva no tiene atención.")
+        self.assertNotContains(ficha, "Crear atención")
+
+    def test_menu_create_still_starts_from_the_client_and_allows_no_reservation(self):
+        frozen = aware(2026, 6, 1, 9, 5)
+        with patch("performed_services.forms.timezone.now", return_value=frozen):
+            opened = self.client.get(reverse("atenciones:nueva"))
+        self.assertContains(opened, "Elegí la clienta, la profesional y los servicios.")
+        self.assertContains(opened, 'id="id_client_search"')
+        self.assertContains(opened, "2026-06-01T09:05")
+
+        saved = self.client.post(
+            reverse("atenciones:nueva"),
+            self._payload(reservation="", client=str(self.other_client.pk)),
+        )
+        attention = PerformedService.objects.get()
+        self.assertRedirects(
+            saved,
+            reverse("atenciones:detalle", kwargs={"pk": attention.pk}),
+        )
+        self.assertIsNone(attention.reservation)
+        self.assertEqual(attention.client, self.other_client)
 
 
 class OverlappingClientOperationTests(TransactionTestCase):

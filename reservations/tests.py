@@ -240,7 +240,7 @@ class ReservationViewTests(TestCase):
         opened = self.client.get(edit_url, follow=True)
         self.assertContains(
             opened,
-            "No se puede editar esta reserva porque tiene servicios realizados.",
+            "No se puede editar esta reserva porque ya tiene una atención.",
         )
         self.assertNotContains(opened, 'name="scheduled_at"')
 
@@ -259,7 +259,7 @@ class ReservationViewTests(TestCase):
 
         self.assertContains(
             saved,
-            "No se puede editar esta reserva porque tiene servicios realizados.",
+            "No se puede editar esta reserva porque ya tiene una atención.",
         )
         self.assertEqual(reservation.notes, "Ventana")
         self.assertEqual(reservation.status, StatusChoices.CONFIRMED)
@@ -304,7 +304,10 @@ class ReservationViewTests(TestCase):
             follow=True,
         )
 
-        self.assertContains(response, "servicios realizados")
+        self.assertContains(
+            response,
+            "No se puede eliminar esta reserva porque ya tiene una atención.",
+        )
         self.assertTrue(Reservation.objects.filter(pk=reservation.pk).exists())
         self.assertNotContains(
             response,
@@ -314,12 +317,91 @@ class ReservationViewTests(TestCase):
     def test_detail_shows_the_reservation_without_performed_services(self):
         reservation = self._reservation(notes="Ventana")
         response = self.client.get(reverse("reservas:detalle", kwargs={"pk": reservation.pk}))
+        html = response.content.decode()
+        actions = html.split('class="btn-list"', 1)[1].split('id="contenido"', 1)[0]
 
         self.assertContains(response, "Gomez, Ana")
         self.assertContains(response, "Confirmada")
         self.assertContains(response, "Ventana")
-        self.assertContains(response, "Esta reserva todavía no tiene servicios realizados.")
+        self.assertContains(response, "Atención")
+        self.assertNotContains(response, "Servicios realizados")
+        self.assertContains(response, "Esta reserva todavía no tiene atención.")
+        self.assertContains(response, "Crear atención")
         self.assertContains(response, "Eliminar")
+        self.assertLess(
+            html.index("Esta reserva todavía no tiene atención."),
+            html.index("Crear atención"),
+        )
+        self.assertNotIn("Crear atención", actions)
+        self.assertIn("Editar", actions)
+
+    def test_detail_links_the_attention_and_hides_create(self):
+        reservation = self._reservation()
+        attention = self._attention(reservation)
+        response = self.client.get(reverse("reservas:detalle", kwargs={"pk": reservation.pk}))
+        attention_url = reverse("atenciones:detalle", kwargs={"pk": attention.pk})
+
+        self.assertContains(response, "Atención")
+        self.assertContains(response, attention_url)
+        self.assertContains(response, "Gomez, Ana")
+        self.assertContains(response, "15/3/2026 16:00")
+        self.assertNotContains(response, "Crear atención")
+        self.assertNotContains(response, "Editar")
+        self.assertNotContains(response, "Eliminar")
+        self.assertNotContains(response, "Esta reserva todavía no tiene atención.")
+
+    def test_create_attention_appears_for_today_even_before_the_hour(self):
+        reservation = self._reservation(scheduled_at=aware(2026, 3, 15, 18, 0))
+        frozen = aware(2026, 3, 15, 10, 0)
+        with patch("django.utils.timezone.now", return_value=frozen):
+            response = self.client.get(
+                reverse("reservas:detalle", kwargs={"pk": reservation.pk})
+            )
+
+        self.assertContains(response, "Esta reserva todavía no tiene atención.")
+        self.assertContains(response, "Crear atención")
+
+    def test_create_attention_appears_for_a_past_confirmed_reservation(self):
+        reservation = self._reservation(scheduled_at=aware(2026, 3, 14, 15, 0))
+        frozen = aware(2026, 3, 15, 10, 0)
+        with patch("django.utils.timezone.now", return_value=frozen):
+            response = self.client.get(
+                reverse("reservas:detalle", kwargs={"pk": reservation.pk})
+            )
+
+        self.assertContains(response, "Esta reserva todavía no tiene atención.")
+        self.assertContains(response, "Crear atención")
+
+    def test_create_attention_is_hidden_when_the_reservation_cannot_originate_it(self):
+        frozen = aware(2026, 3, 15, 10, 0)
+        cases = (
+            self._reservation(scheduled_at=aware(2026, 3, 16, 15, 0)),
+            self._reservation(status=StatusChoices.CANCELLED),
+            self._reservation(status=StatusChoices.NO_SHOW),
+            self._reservation(status=StatusChoices.ATTENDED),
+        )
+        with patch("django.utils.timezone.now", return_value=frozen):
+            for reservation in cases:
+                with self.subTest(status=reservation.status, when=reservation.scheduled_at):
+                    response = self.client.get(
+                        reverse("reservas:detalle", kwargs={"pk": reservation.pk})
+                    )
+                    self.assertContains(response, "Esta reserva no tiene atención.")
+                    self.assertNotContains(response, "Esta reserva todavía no tiene atención.")
+                    self.assertNotContains(response, "Crear atención")
+
+    def test_inactive_client_does_not_hide_create_attention(self):
+        self.client_record.is_active = False
+        self.client_record.save(update_fields=["is_active", "updated_at"])
+        reservation = self._reservation()
+        frozen = aware(2026, 3, 15, 10, 0)
+        with patch("django.utils.timezone.now", return_value=frozen):
+            response = self.client.get(
+                reverse("reservas:detalle", kwargs={"pk": reservation.pk})
+            )
+
+        self.assertContains(response, "Esta reserva todavía no tiene atención.")
+        self.assertContains(response, "Crear atención")
 
     def test_list_filters_by_client_date_and_status(self):
         other = Client.objects.create(first_name="Beatriz", last_name="Diaz", phone="+595981000")
@@ -455,7 +537,10 @@ class ReservationViewTests(TestCase):
                 follow=True,
             )
 
-        self.assertContains(response, "servicios realizados")
+        self.assertContains(
+            response,
+            "No se puede eliminar esta reserva porque ya tiene una atención.",
+        )
         self.assertTrue(Reservation.objects.filter(pk=reservation.pk).exists())
 
     def test_delete_rejects_get(self):
@@ -943,7 +1028,7 @@ class ReservationCalendarTests(TestCase):
         self.assertContains(detail, "Traer referencia de color")
         self.assertContains(detail, "Atendida el")
         self.assertContains(detail, "Eliminar")
-        self.assertContains(detail, "Esta reserva todavía no tiene servicios realizados.")
+        self.assertContains(detail, "Esta reserva todavía no tiene atención.")
 
     def test_detail_without_a_valid_return_goes_back_to_the_calendar(self):
         reservation = self._reservation()

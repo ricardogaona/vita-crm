@@ -16,7 +16,7 @@ CONTACTADA = "contactada"
 
 
 def elegibles():
-    """Clientas activas, con consentimiento, cuya última atención ya cumplió el plazo
+    """Clientas activas cuya última atención ya cumplió el plazo
     y sin reserva futura."""
     today = timezone.localdate()
     cutoff = today - timedelta(days=settings.FOLLOW_UP_DAYS)
@@ -31,7 +31,7 @@ def elegibles():
         scheduled_at__gte=datetime.combine(today, time.min, tzinfo=zone),
     )
     return (
-        Client.objects.filter(is_active=True, marketing_consent=True)
+        Client.objects.filter(is_active=True)
         .annotate(
             latest_performed_at=Subquery(latest.values("performed_at")[:1]),
             latest_id=Subquery(latest.values("pk")[:1]),

@@ -89,31 +89,42 @@ class PerformedServiceForm(TablerModelForm):
             "additional_charge_description": "Descripción del cargo",
         }
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, locked_reservation=None, **kwargs):
         # El estilo del mixin valida el formulario durante super() y llama a clean().
+        self.locked_reservation = locked_reservation
         self.show_professional = self._should_show_professional(kwargs.get("instance"))
         super().__init__(*args, **kwargs)
         performed_at = self.fields["performed_at"]
         performed_at.input_formats = DATETIME_INPUT_FORMATS
         performed_at.widget.format = DATETIME_FORMAT
-        performed_at.widget.attrs.update(
-            {
-                "hx-get": reverse("atenciones:reservas_opciones"),
-                "hx-trigger": "change",
-                "hx-target": "#attention-reservation-slot",
-                "hx-swap": "innerHTML",
-                "hx-include": "#id_client,#id_reservation,[name=atencion]",
-                "hx-disabled-elt": "#attention-save",
-                "hx-sync": "#attention-reservation-slot:replace",
-            }
-        )
-        if not self.is_bound and not self.instance.pk:
-            now = timezone.localtime(timezone.now(), BUENOS_AIRES).replace(
-                second=0,
-                microsecond=0,
+        if self.locked_reservation is None:
+            performed_at.widget.attrs.update(
+                {
+                    "hx-get": reverse("atenciones:reservas_opciones"),
+                    "hx-trigger": "change",
+                    "hx-target": "#attention-reservation-slot",
+                    "hx-swap": "innerHTML",
+                    "hx-include": "#id_client,#id_reservation,[name=atencion]",
+                    "hx-disabled-elt": "#attention-save",
+                    "hx-sync": "#attention-reservation-slot:replace",
+                }
             )
-            performed_at.initial = now
-            self.initial["performed_at"] = now
+        if not self.is_bound and not self.instance.pk:
+            if self.locked_reservation is not None:
+                when = timezone.localtime(
+                    self.locked_reservation.scheduled_at,
+                    BUENOS_AIRES,
+                )
+            else:
+                when = timezone.localtime(timezone.now(), BUENOS_AIRES)
+            when = when.replace(second=0, microsecond=0)
+            performed_at.initial = when
+            self.initial["performed_at"] = when
+        if self.locked_reservation is not None:
+            self.fields["client"].initial = self.locked_reservation.client_id
+            self.initial["client"] = self.locked_reservation.client_id
+            self.fields["reservation"].initial = self.locked_reservation.pk
+            self.initial["reservation"] = self.locked_reservation.pk
         self.fields["additional_charge_gs"].initial = 0
         self.fields["client"].queryset = Client.objects.all()
         self.fields["reservation"].required = False
@@ -165,9 +176,16 @@ class PerformedServiceForm(TablerModelForm):
             return client, attention_day(performed) if performed else None
         if self.instance.pk:
             return self.instance.client, attention_day(self.instance.performed_at)
+        if self.locked_reservation is not None:
+            return (
+                self.locked_reservation.client,
+                attention_day(self.locked_reservation.scheduled_at),
+            )
         return None, None
 
     def _selected_reservation(self, eligible):
+        if self.locked_reservation is not None:
+            return self.locked_reservation
         if self.is_bound:
             raw = self.data.get("reservation")
             if raw and str(raw).isdigit():
@@ -199,6 +217,11 @@ class PerformedServiceForm(TablerModelForm):
                 self.add_error("professional", INACTIVE_PROFESSIONAL)
         client = cleaned.get("client")
         reservation = cleaned.get("reservation")
+        if self.locked_reservation is not None:
+            reservation = self.locked_reservation
+            client = self.locked_reservation.client
+            cleaned["reservation"] = reservation
+            cleaned["client"] = client
         day = attention_day(performed_at) if performed_at else None
         attention = self.instance if self.instance.pk else None
         if reservation is None:

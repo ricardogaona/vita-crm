@@ -19,22 +19,32 @@
               {% endfor %}
             </div>
           {% endif %}
-          <form method="post" action="" id="attention-form" novalidate>
+          <form method="post" action="{{ create_url|default:'' }}" id="attention-form" novalidate>
             {% csrf_token %}
+            {% if volver %}
+              <input type="hidden" name="volver" value="{{ volver }}">
+            {% endif %}
             {% if attention %}
               <input type="hidden" name="atencion" value="{{ attention.pk }}">
             {% endif %}
             {% include "components/form_field.html" with field=form.performed_at %}
-            {% include "performed_services/partials/client_picker.html" %}
-            <div id="attention-reservation-slot">
-              {% include "performed_services/partials/reservation_field.html" %}
-            </div>
-            <template id="reservation-lookup-failure">
-              <div class="alert alert-danger" role="alert" data-reservation-lookup-error>
-                No se pudieron consultar las reservas.
-                <button type="button" class="btn btn-sm ms-2" data-reservation-retry>Reintentar</button>
+            {% if locked_reservation %}
+              {% include "performed_services/partials/locked_client.html" %}
+              {% include "performed_services/partials/locked_reservation.html" %}
+            {% else %}
+              {% include "performed_services/partials/client_picker.html" %}
+              <div id="attention-reservation-slot">
+                {% include "performed_services/partials/reservation_field.html" %}
               </div>
-            </template>
+            {% endif %}
+            {% if not locked_reservation %}
+              <template id="reservation-lookup-failure">
+                <div class="alert alert-danger" role="alert" data-reservation-lookup-error>
+                  No se pudieron consultar las reservas.
+                  <button type="button" class="btn btn-sm ms-2" data-reservation-retry>Reintentar</button>
+                </div>
+              </template>
+            {% endif %}
             {% if show_professional %}
               {% include "components/form_field.html" with field=form.professional %}
             {% else %}
@@ -102,7 +112,9 @@
       </div>
     </div>
   </div>
-  {% include "reservations/partials/client_modal.html" %}
+  {% if not locked_reservation %}
+    {% include "reservations/partials/client_modal.html" %}
+  {% endif %}
 {% endblock %}
 
 {% block extra_js %}
