@@ -458,7 +458,8 @@ def item_row(request):
         return HttpResponseBadRequest("Índice inválido.")
     if index < 0 or index > 29:
         return HttpResponseBadRequest("Índice inválido.")
-    form = PerformedServiceItemForm(prefix=f"items-{index}")
+    formset = build_item_formset(instance=PerformedService(), extra=index + 1)
+    form = formset.forms[index]
     return render(
         request,
         "performed_services/partials/item_row.html",
