@@ -13,16 +13,32 @@ A clienta the salon has withdrawn from current care while keeping her history.
 _Avoid_: eliminada
 
 **Atención**:
-A visit in which the salon actually served a clienta.
-_Avoid_: servicio, turno, cita
+A visit in which the salon actually served a clienta. It may be linked to the reserva that booked that visit, and then it falls on the same calendar day as that reserva.
+_Avoid_: servicio, servicios realizados, turno, cita
 
 **Reserva**:
-An appointment booked for a clienta.
+An appointment booked for a clienta. It occupies the agenda for its duration. It may be linked to the atención that served that booking.
 _Avoid_: turno, cita
 
+**Agenda**:
+The salon's single schedule of reservas. Two reservas of different clientas still compete for the same time. A reserva confirmada or a reserva atendida occupies the agenda; a reserva cancelada or a reserva ausente does not.
+_Avoid_: calendario, disponibilidad
+
 **Reserva confirmada**:
-A reserva the salon accepted and has not marked as attended, cancelled, or missed.
+A reserva the salon accepted and has not marked as attended, cancelled, or missed. It occupies the agenda.
 _Avoid_: reserva pendiente
+
+**Reserva atendida**:
+A reserva marked as served. Recording its atención marks it as served. It occupies the agenda.
+_Avoid_: reserva cerrada
+
+**Reserva cancelada**:
+A reserva the salon withdrew. It does not occupy the agenda.
+_Avoid_: reserva eliminada
+
+**Reserva ausente**:
+A reserva whose clienta did not come. It does not occupy the agenda.
+_Avoid_: no-show, falta
 
 **Reserva futura**:
 A reserva confirmada dated today or on a later calendar day.
