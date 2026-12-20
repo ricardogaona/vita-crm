@@ -113,6 +113,22 @@
               <div class="datagrid-title">Total</div>
               <div class="datagrid-content fw-bold">{{ attention.total_price_gs|guaranies }}</div>
             </div>
+            {% if attention.reservation %}
+              <div class="datagrid-item">
+                <div class="datagrid-title">Seña</div>
+                <div class="datagrid-content">
+                  {% if attention.deposit_gs %}
+                    {{ attention.deposit_gs|guaranies }}
+                  {% else %}
+                    No hay seña.
+                  {% endif %}
+                </div>
+              </div>
+            {% endif %}
+            <div class="datagrid-item">
+              <div class="datagrid-title">Saldo a cobrar</div>
+              <div class="datagrid-content fw-bold">{{ attention.amount_due_gs|guaranies }}</div>
+            </div>
           </div>
         </div>
       </div>

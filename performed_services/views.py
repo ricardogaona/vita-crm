@@ -123,9 +123,21 @@ def _preview(form, formset):
     return services_total, services_total + charge
 
 
+def _deposit_gs(reservation):
+    if reservation is None:
+        return None
+    return reservation.deposit_gs or 0
+
+
+def _amount_due(total, deposit):
+    return max((total or 0) - (deposit or 0), 0)
+
+
 def _form_context(form, formset, cancel_url):
     selected_client, client_value = _selected_client(form)
     services_subtotal, grand_total = _preview(form, formset)
+    reservation = form.selected_reservation
+    deposit_gs = _deposit_gs(reservation)
     return {
         "form": form,
         "formset": formset,
@@ -134,12 +146,15 @@ def _form_context(form, formset, cancel_url):
         "selected_client": selected_client,
         "client_value": client_value,
         "eligible_reservations": form.eligible_reservations,
-        "selected_reservation": form.selected_reservation,
+        "selected_reservation": reservation,
         "reservation_errors": form["reservation"].errors,
         "lookup_client": selected_client.pk if selected_client else "",
         "lookup_day": _lookup_day(form["performed_at"].value()),
         "services_subtotal": services_subtotal,
         "grand_total": grand_total,
+        "deposit_gs": deposit_gs,
+        "show_deposit": bool(deposit_gs),
+        "amount_due": _amount_due(grand_total, deposit_gs),
         "locked_reservation": form.locked_reservation,
         "preload_expected_services": not form.instance.pk,
     }

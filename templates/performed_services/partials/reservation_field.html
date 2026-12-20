@@ -30,7 +30,8 @@
           <option value=""{% if not selected_reservation %} selected{% endif %}>Elegí una reserva</option>
         {% endif %}
         {% for reservation in eligible_reservations %}
-          <option value="{{ reservation.pk }}"{% if selected_reservation and selected_reservation.pk == reservation.pk %} selected{% endif %}>
+          <option value="{{ reservation.pk }}"{% if selected_reservation and selected_reservation.pk == reservation.pk %} selected{% endif %}
+            data-deposit="{{ reservation.deposit_gs|default:0 }}">
             {{ reservation.scheduled_at|date:"H:i" }} · RES-{{ reservation.pk|stringformat:"04d" }}
           </option>
         {% endfor %}

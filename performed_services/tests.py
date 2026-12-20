@@ -2279,3 +2279,189 @@ class PreloadExpectedServicesTests(TestCase):
         for response in pages:
             self.assertEqual(response.status_code, 302)
             self.assertIn("/admin/login/", response.url)
+
+
+class DepositAndBalanceTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user("visitante", password="clave-segura")
+        self.client.force_login(self.user)
+        self.client_record = make_client(phone="+595981555", identification_number="1234567")
+        self.professional = make_professional()
+        self.manicure = make_service()
+        self.reservation = make_reservation(self.client_record, deposit_gs=25000)
+        self.create_from_reservation = reverse(
+            "atenciones:nueva_desde_reserva",
+            kwargs={"pk": self.reservation.pk},
+        )
+
+    def _expect(self, quantity=1):
+        return self.reservation.expected_services.create(
+            service=self.manicure,
+            quantity=quantity,
+        )
+
+    def _payload(self, **overrides):
+        data = {
+            "reservation": str(self.reservation.pk),
+            "client": str(self.client_record.pk),
+            "professional": str(self.professional.pk),
+            "performed_at": "2026-03-15T16:30",
+            "notes": "",
+            "additional_charge_gs": "0",
+            "additional_charge_description": "",
+            **management(1),
+            **item_data(0, self.manicure, 70000),
+        }
+        data.update(overrides)
+        return data
+
+    def _save_attention(self, walk_in=False, **overrides):
+        frozen = aware(2026, 3, 20, 18, 0) if walk_in else aware(2026, 3, 15, 18, 0)
+        payload = self._payload(**overrides)
+        with patch("django.utils.timezone.now", return_value=frozen):
+            if walk_in:
+                payload["reservation"] = ""
+                payload["performed_at"] = "2026-03-20T11:00"
+                response = self.client.post(reverse("atenciones:nueva"), payload)
+            else:
+                payload["reservation"] = str(self.reservation.pk)
+                response = self.client.post(self.create_from_reservation, payload)
+        attention = PerformedService.objects.get()
+        self.assertEqual(response.status_code, 302)
+        return attention
+
+    def test_the_form_shows_the_linked_deposit_the_total_and_the_balance(self):
+        self._expect()
+        frozen = aware(2026, 3, 15, 10, 0)
+
+        with patch("django.utils.timezone.now", return_value=frozen):
+            response = self.client.get(self.create_from_reservation)
+
+        self.assertContains(response, "Seña")
+        self.assertContains(response, "Gs. 25.000")
+        self.assertContains(response, "Total")
+        self.assertContains(response, "Gs. 70.000")
+        self.assertContains(response, "Saldo a cobrar")
+        self.assertContains(response, "Gs. 45.000")
+
+    def test_the_balance_preview_follows_services_and_charges(self):
+        self._expect()
+        frozen = aware(2026, 3, 15, 18, 0)
+        payload = self._payload(additional_charge_gs="10000")
+        payload.update(item_data(0, self.manicure, 70000, quantity=2))
+        payload["notes"] = ""
+        payload["items-0-service"] = ""
+
+        with patch("django.utils.timezone.now", return_value=frozen):
+            opened = self.client.get(self.create_from_reservation)
+            preview = self.client.post(self.create_from_reservation, payload)
+
+        self.assertContains(opened, "Gs. 45.000")
+        self.assertEqual(preview.status_code, 200)
+        self.assertContains(preview, "Gs. 150.000")
+        self.assertContains(preview, "Saldo a cobrar")
+        html = preview.content.decode()
+        balance = html.split("Saldo a cobrar", 1)[1]
+        self.assertIn("Gs. 125.000", balance[:200])
+
+    def test_the_balance_is_the_total_minus_the_deposit_and_never_negative(self):
+        self._expect()
+        frozen = aware(2026, 3, 15, 10, 0)
+
+        with patch("django.utils.timezone.now", return_value=frozen):
+            response = self.client.get(self.create_from_reservation)
+        html = response.content.decode()
+        balance = html.split("Saldo a cobrar", 1)[1]
+
+        self.assertIn("Gs. 45.000", balance[:200])
+        self.assertNotIn("Gs. -", html)
+
+    def test_a_deposit_that_covers_or_exceeds_the_total_leaves_a_zero_balance(self):
+        self._expect()
+        frozen = aware(2026, 3, 15, 10, 0)
+        self.reservation.deposit_gs = 70000
+        self.reservation.save(update_fields=["deposit_gs", "updated_at"])
+
+        with patch("django.utils.timezone.now", return_value=frozen):
+            covered = self.client.get(self.create_from_reservation)
+        covered_balance = covered.content.decode().split("Saldo a cobrar", 1)[1]
+        self.assertIn("Gs. 0", covered_balance[:200])
+        self.assertContains(covered, "Gs. 70.000")
+
+        self.reservation.deposit_gs = 90000
+        self.reservation.save(update_fields=["deposit_gs", "updated_at"])
+        with patch("django.utils.timezone.now", return_value=frozen):
+            exceeded = self.client.get(self.create_from_reservation)
+        exceeded_balance = exceeded.content.decode().split("Saldo a cobrar", 1)[1]
+        self.assertContains(exceeded, "Gs. 90.000")
+        self.assertIn("Gs. 0", exceeded_balance[:200])
+        self.assertNotContains(exceeded, "Gs. -20.000")
+
+    def test_without_a_deposit_the_balance_equals_the_total(self):
+        self._expect()
+        self.reservation.deposit_gs = 0
+        self.reservation.save(update_fields=["deposit_gs", "updated_at"])
+        frozen = aware(2026, 3, 15, 10, 0)
+
+        with patch("django.utils.timezone.now", return_value=frozen):
+            linked = self.client.get(self.create_from_reservation)
+        walk_in = self.client.get(reverse("atenciones:nueva"))
+
+        linked_balance = linked.content.decode().split("Saldo a cobrar", 1)[1]
+        self.assertContains(linked, "Gs. 70.000")
+        self.assertIn("Gs. 70.000", linked_balance[:200])
+        self.assertContains(walk_in, "Saldo a cobrar")
+        walk_in_balance = walk_in.content.decode().split("Saldo a cobrar", 1)[1]
+        self.assertIn("Gs. 0", walk_in_balance[:200])
+
+    def test_an_attention_without_a_reservation_does_not_show_a_deposit(self):
+        walk_in = self.client.get(reverse("atenciones:nueva"))
+        attention = self._save_attention(walk_in=True)
+        detail = self.client.get(reverse("atenciones:detalle", kwargs={"pk": attention.pk}))
+
+        walk_in_totals = walk_in.content.decode().split("Cargos adicionales y total", 1)[1]
+        walk_in_totals = walk_in_totals.split("<script>", 1)[0]
+        self.assertNotIn("Seña", walk_in_totals)
+        self.assertNotContains(detail, "Seña")
+        self.assertContains(detail, "Saldo a cobrar")
+        self.assertContains(detail, "Gs. 70.000")
+
+    def test_saving_keeps_the_total_not_the_balance(self):
+        attention = self._save_attention()
+        attention.refresh_from_db()
+
+        self.assertEqual(attention.total_price_gs, 70000)
+
+    def test_the_detail_shows_the_total_the_deposit_and_the_balance(self):
+        attention = self._save_attention()
+        detail = self.client.get(reverse("atenciones:detalle", kwargs={"pk": attention.pk}))
+        html = detail.content.decode()
+
+        self.assertContains(detail, "Total")
+        self.assertContains(detail, "Gs. 70.000")
+        self.assertContains(detail, "Seña")
+        self.assertContains(detail, "Gs. 25.000")
+        self.assertContains(detail, "Saldo a cobrar")
+        self.assertIn("Gs. 45.000", html.split("Saldo a cobrar", 1)[1][:200])
+
+    def test_the_list_still_shows_the_total(self):
+        self._save_attention()
+        listing = self.client.get(reverse("atenciones:lista"), follow=True)
+
+        self.assertContains(listing, "Gs. 70.000")
+        self.assertNotContains(listing, "Gs. 45.000")
+        self.assertNotContains(listing, "Saldo a cobrar")
+
+    def test_anonymous_user_goes_to_login(self):
+        attention = self._save_attention()
+        self.client.logout()
+        pages = (
+            self.client.get(self.create_from_reservation),
+            self.client.get(reverse("atenciones:nueva")),
+            self.client.get(reverse("atenciones:detalle", kwargs={"pk": attention.pk})),
+            self.client.get(reverse("atenciones:lista")),
+            self.client.get(reverse("atenciones:editar", kwargs={"pk": attention.pk})),
+        )
+        for response in pages:
+            self.assertEqual(response.status_code, 302)
+            self.assertIn("/admin/login/", response.url)

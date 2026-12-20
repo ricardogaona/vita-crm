@@ -143,6 +143,16 @@ class PerformedService(models.Model):
     def services_subtotal_gs(self):
         return (self.total_price_gs or 0) - (self.additional_charge_gs or 0)
 
+    @property
+    def deposit_gs(self):
+        if not self.reservation_id:
+            return None
+        return self.reservation.deposit_gs or 0
+
+    @property
+    def amount_due_gs(self):
+        return max((self.total_price_gs or 0) - (self.deposit_gs or 0), 0)
+
 
 class PerformedServiceItem(models.Model):
     performed_service = models.ForeignKey(

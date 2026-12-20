@@ -466,3 +466,34 @@ class DashboardViewTests(TestCase):
             midnight(date(2026, 2, 1)),
         )
         self.assertEqual(payload["statuses"]["labels"][1], "Atendida")
+
+    def test_dashboard_still_sums_the_attention_total_not_the_balance(self):
+        reservation = Reservation.objects.create(
+            client=self.client_record,
+            scheduled_at=at(2026, 3, 10, 9, 0),
+            status=StatusChoices.ATTENDED,
+            deposit_gs=25000,
+        )
+        attention = make_attention(
+            self.client_record,
+            self.professional,
+            at(2026, 3, 10, 10, 0),
+            reservation=reservation,
+        )
+        PerformedServiceItem.objects.create(
+            performed_service=attention,
+            service=make_service(),
+            unit_price_gs=70000,
+            quantity=1,
+        )
+        attention.recalculate_total()
+        attention.save(update_fields=["total_price_gs", "updated_at"])
+
+        response = self.client.get(
+            reverse("inicio"),
+            {"periodo": "personalizado", "desde": "2026-03-10", "hasta": "2026-03-10"},
+        )
+
+        self.assertContains(response, "Gs. 70.000")
+        self.assertNotContains(response, "Gs. 45.000")
+        self.assertEqual(response.context["kpis"]["value"], 70000)

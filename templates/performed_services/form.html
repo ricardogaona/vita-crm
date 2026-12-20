@@ -114,6 +114,16 @@
                 <div class="datagrid-title">Total</div>
                 <div class="datagrid-content fw-bold" id="grand-total">{{ grand_total|guaranies }}</div>
               </div>
+              {% if show_deposit %}
+                <div class="datagrid-item" id="deposit-row">
+                  <div class="datagrid-title">Seña</div>
+                  <div class="datagrid-content" id="attention-deposit">{{ deposit_gs|guaranies }}</div>
+                </div>
+              {% endif %}
+              <div class="datagrid-item">
+                <div class="datagrid-title">Saldo a cobrar</div>
+                <div class="datagrid-content fw-bold" id="amount-due">{{ amount_due|guaranies }}</div>
+              </div>
             </div>
             <p class="form-hint">El total lo calcula el sistema al guardar. Acá es una previsualización.</p>
             <button type="submit" class="btn btn-primary" id="attention-save">Guardar</button>
@@ -168,8 +178,43 @@
         if (servicesNode) {
           servicesNode.textContent = formatGs(services);
         }
+        var total = services + charge;
         if (totalNode) {
-          totalNode.textContent = formatGs(services + charge);
+          totalNode.textContent = formatGs(total);
+        }
+        var reservationInput = document.getElementById("id_reservation");
+        var deposit = 0;
+        var hasReservation = false;
+        if (reservationInput && reservationInput.value) {
+          hasReservation = true;
+          if (reservationInput.tagName === "SELECT") {
+            var option = reservationInput.options[reservationInput.selectedIndex];
+            deposit = option ? parseInt(option.getAttribute("data-deposit"), 10) || 0 : 0;
+          } else {
+            deposit = parseInt(reservationInput.getAttribute("data-deposit"), 10) || 0;
+          }
+        }
+        var showDeposit = hasReservation && deposit > 0;
+        var depositRow = document.getElementById("deposit-row");
+        var dueNode = document.getElementById("amount-due");
+        var grid = dueNode ? dueNode.parentNode.parentNode : null;
+        if (showDeposit) {
+          if (!depositRow && grid) {
+            depositRow = document.createElement("div");
+            depositRow.className = "datagrid-item";
+            depositRow.id = "deposit-row";
+            depositRow.innerHTML = '<div class="datagrid-title">Seña</div><div class="datagrid-content" id="attention-deposit"></div>';
+            grid.insertBefore(depositRow, dueNode.parentNode);
+          }
+          var depositNode = document.getElementById("attention-deposit");
+          if (depositNode) {
+            depositNode.textContent = formatGs(deposit);
+          }
+        } else if (depositRow) {
+          depositRow.remove();
+        }
+        if (dueNode) {
+          dueNode.textContent = formatGs(Math.max(0, total - deposit));
         }
       }
 
@@ -501,6 +546,7 @@
       });
 
       form.addEventListener("input", refreshTotals);
+      form.addEventListener("change", refreshTotals);
       document.addEventListener("htmx:afterSwap", refreshTotals);
       refreshTotals();
     })();
