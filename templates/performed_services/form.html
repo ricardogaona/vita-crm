@@ -19,7 +19,15 @@
               {% endfor %}
             </div>
           {% endif %}
-          <form method="post" action="{{ create_url|default:'' }}" id="attention-form" novalidate>
+          <form
+            method="post"
+            action="{{ create_url|default:'' }}"
+            id="attention-form"
+            novalidate
+            {% if preload_expected_services %}
+              data-expected-items-url="{% url 'atenciones:items_previstos' %}"
+            {% endif %}
+          >
             {% csrf_token %}
             {% if volver %}
               <input type="hidden" name="volver" value="{{ volver }}">
@@ -55,7 +63,9 @@
             {% include "components/form_field.html" with field=form.notes %}
 
             <h2 class="h3 mt-4">Servicios realizados</h2>
-            {{ formset.management_form }}
+            <div id="attention-item-management">
+              {{ formset.management_form }}
+            </div>
             {% if formset.non_form_errors %}
               <div class="alert alert-danger" role="alert">
                 {% for error in formset.non_form_errors %}
@@ -167,12 +177,17 @@
       var lookupGeneration = 0;
       var lookupState = "ready";
       var latestLookup = null;
+      var itemsPending = 0;
+
+      function refreshSaveButton() {
+        if (saveButton) {
+          saveButton.disabled = lookupState !== "ready" || itemsPending > 0;
+        }
+      }
 
       function setLookupState(state) {
         lookupState = state;
-        if (saveButton) {
-          saveButton.disabled = state !== "ready";
-        }
+        refreshSaveButton();
       }
 
       function requestPath(event) {
@@ -246,6 +261,10 @@
 
       document.body.addEventListener("htmx:beforeRequest", function (event) {
         var path = requestPath(event);
+        if (path.indexOf("items/previstos") !== -1) {
+          itemsPending += 1;
+          refreshSaveButton();
+        }
         var kind = lookupKind(path);
         var xhr = event.detail && event.detail.xhr;
         if (!kind || !xhr) {
@@ -307,6 +326,10 @@
       document.body.addEventListener("htmx:afterRequest", function (event) {
         var path = requestPath(event);
         var xhr = event.detail && event.detail.xhr;
+        if (path.indexOf("items/previstos") !== -1) {
+          itemsPending = Math.max(0, itemsPending - 1);
+          refreshSaveButton();
+        }
         if (path.indexOf("clientas/buscar") !== -1) {
           if (xhr && xhr.status >= 400) {
             showClientSearchFailure();
@@ -368,7 +391,7 @@
       });
 
       form.addEventListener("submit", function (event) {
-        if (lookupState !== "ready") {
+        if (lookupState !== "ready" || itemsPending > 0) {
           event.preventDefault();
         }
       });
@@ -396,6 +419,45 @@
         input.dataset.day = day;
       });
 
+      var expectedItemsUrl = form.dataset.expectedItemsUrl || "";
+      function currentReservation() {
+        var input = document.getElementById("id_reservation");
+        return input ? String(input.value || "") : "";
+      }
+      var lastReservation = currentReservation();
+
+      function syncExpectedItems() {
+        if (!expectedItemsUrl || !window.htmx) {
+          return;
+        }
+        var next = currentReservation();
+        if (next === lastReservation) {
+          return;
+        }
+        lastReservation = next;
+        window.htmx.ajax("GET", expectedItemsUrl, {
+          target: "#attention-items",
+          swap: "innerHTML",
+          values: { reservation: next },
+        });
+      }
+
+      document.body.addEventListener("htmx:afterSwap", function (event) {
+        var target = event.detail && event.detail.target;
+        if (!target) {
+          return;
+        }
+        if (
+          target.id === "attention-reservation-slot" ||
+          target.id === "attention-client-picker"
+        ) {
+          syncExpectedItems();
+        }
+        if (target.id === "attention-items") {
+          lastReservation = currentReservation();
+        }
+      });
+
       form.addEventListener("click", function (event) {
         var clearClient = event.target.closest("[data-picker-clear][data-picker-hidden='id_client']");
         if (clearClient) {
@@ -405,6 +467,7 @@
           if (slot) {
             slot.replaceChildren();
           }
+          syncExpectedItems();
         }
       });
 

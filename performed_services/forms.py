@@ -307,15 +307,25 @@ class PerformedServiceItemForm(TablerModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         services = Service.objects.filter(is_active=True)
-        if self.instance.pk and self.instance.service_id:
-            services = Service.objects.filter(
-                Q(is_active=True) | Q(pk=self.instance.service_id)
-            )
+        kept_id = self._kept_service_id()
+        if kept_id:
+            services = Service.objects.filter(Q(is_active=True) | Q(pk=kept_id))
         self.fields["service"].queryset = services
         self.fields["quantity"].initial = 1
         self.fields["unit_price_gs"].required = False
         self.selected_service = self._selected_service()
         self._errors = None
+
+    def _kept_service_id(self):
+        if self.instance.pk and self.instance.service_id:
+            return self.instance.service_id
+        if self.is_bound:
+            raw = self.data.get(self.add_prefix("service"))
+        else:
+            raw = self.initial.get("service")
+        if raw not in (None, "") and str(raw).isdigit():
+            return int(raw)
+        return None
 
     def _selected_service(self):
         raw = self["service"].value()
@@ -363,9 +373,28 @@ class BasePerformedServiceItemFormSet(BaseInlineFormSet):
             raise forms.ValidationError(ITEMS_REQUIRED)
 
 
-def build_item_formset(data=None, instance=None, extra=None):
+def expected_item_initial(reservation):
+    if reservation is None:
+        return []
+    return [
+        {
+            "service": item.service_id,
+            "quantity": item.quantity,
+            "unit_price_gs": item.service.price_gs,
+        }
+        for item in reservation.expected_services.select_related("service")
+    ]
+
+
+def build_item_formset(data=None, instance=None, extra=None, initial=None):
+    initial = initial or None
     if extra is None:
-        extra = 0 if data is not None or (instance and instance.pk) else 1
+        if data is not None or (instance and instance.pk):
+            extra = 0
+        elif initial:
+            extra = len(initial)
+        else:
+            extra = 1
     formset_class = inlineformset_factory(
         PerformedService,
         PerformedServiceItem,
@@ -376,4 +405,4 @@ def build_item_formset(data=None, instance=None, extra=None):
         max_num=30,
         validate_max=True,
     )
-    return formset_class(data, instance=instance)
+    return formset_class(data, instance=instance, initial=initial)

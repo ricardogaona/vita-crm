@@ -5,7 +5,7 @@ from urllib.parse import quote
 from django.contrib import messages
 from django.db import IntegrityError, transaction
 from django.db.models import Count, Q
-from django.http import HttpResponseBadRequest
+from django.http import HttpResponse, HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
@@ -24,6 +24,7 @@ from .forms import (
     PerformedServiceForm,
     PerformedServiceItemForm,
     build_item_formset,
+    expected_item_initial,
 )
 from .models import PerformedService
 from .scheduling import attention_day, eligible_reservations, parse_performed_at
@@ -140,6 +141,7 @@ def _form_context(form, formset, cancel_url):
         "services_subtotal": services_subtotal,
         "grand_total": grand_total,
         "locked_reservation": form.locked_reservation,
+        "preload_expected_services": not form.instance.pk,
     }
 
 
@@ -333,7 +335,10 @@ def performed_service_create_from_reservation(request, pk):
             instance=attention,
             locked_reservation=reservation,
         )
-        formset = build_item_formset(instance=attention)
+        formset = build_item_formset(
+            instance=attention,
+            initial=expected_item_initial(reservation),
+        )
     context = _page(
         "Nueva atención",
         "Registrá la atención de esta reserva.",
@@ -441,6 +446,7 @@ def _options_for_request(client, performed_raw, attention_raw, reservation_raw, 
         "reservation_errors": [],
         "lookup_client": client.pk if client is not None else "",
         "lookup_day": day.isoformat() if day else "",
+        "preload_expected_services": attention is None,
     }
 
 
@@ -532,6 +538,30 @@ def reservation_options(request):
         keep=keep,
     )
     return render(request, "performed_services/partials/reservation_field.html", context)
+
+
+def _reservation_from_request(raw):
+    text = (raw or "").strip()
+    if not text.isdigit():
+        return None
+    return Reservation.objects.filter(pk=int(text)).first()
+
+
+@vary_on_headers("HX-Request")
+@require_GET
+def expected_items(request):
+    if _attention_from_request(request.GET.get("atencion")) is not None:
+        return HttpResponse(status=204)
+    reservation = _reservation_from_request(request.GET.get("reservation"))
+    formset = build_item_formset(
+        instance=PerformedService(),
+        initial=expected_item_initial(reservation),
+    )
+    return render(
+        request,
+        "performed_services/partials/expected_items.html",
+        {"formset": formset},
+    )
 
 
 @vary_on_headers("HX-Request")

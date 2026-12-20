@@ -21,6 +21,7 @@ urlpatterns = [
     ),
     path("reservas/opciones/", views.reservation_options, name="reservas_opciones"),
     path("items/fila/", views.item_row, name="item_fila"),
+    path("items/previstos/", views.expected_items, name="items_previstos"),
     path("items/precio/", views.item_price, name="precio_item"),
     path("servicios/buscar/", views.service_search, name="servicios_buscar"),
     path(

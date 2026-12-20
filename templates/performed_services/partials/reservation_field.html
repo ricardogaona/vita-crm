@@ -11,7 +11,21 @@
         <span class="text-danger" aria-hidden="true">*</span>
         <span class="visually-hidden"> (obligatorio)</span>
       </label>
-      <select name="reservation" id="id_reservation" class="form-select" required>
+      <select
+        name="reservation"
+        id="id_reservation"
+        class="form-select"
+        required
+        {% if preload_expected_services %}
+          hx-get="{% url 'atenciones:items_previstos' %}"
+          hx-trigger="change"
+          hx-target="#attention-items"
+          hx-swap="innerHTML"
+          hx-include="[name=atencion]"
+          hx-disabled-elt="#attention-save"
+          hx-sync="#attention-items:replace"
+        {% endif %}
+      >
         {% if not selected_reservation or eligible_reservations|length > 1 %}
           <option value=""{% if not selected_reservation %} selected{% endif %}>Elegí una reserva</option>
         {% endif %}

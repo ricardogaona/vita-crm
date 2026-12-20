@@ -1968,3 +1968,314 @@ class OverlappingClientOperationTests(TransactionTestCase):
         created = Reservation.objects.exclude(pk=self.reservation.pk).get()
         self.assertEqual(created.client, self.client_record)
         self.assertEqual(created.status, StatusChoices.CONFIRMED)
+
+
+class PreloadExpectedServicesTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user("visitante", password="clave-segura")
+        self.client.force_login(self.user)
+        self.client_record = make_client(phone="+595981555", identification_number="1234567")
+        self.professional = make_professional()
+        self.manicure = make_service()
+        self.pedicure = make_service(code="PED-001", name="Pedicura", price_gs=90000)
+        self.reservation = make_reservation(self.client_record)
+        self.create_from_reservation = reverse(
+            "atenciones:nueva_desde_reserva",
+            kwargs={"pk": self.reservation.pk},
+        )
+        self.preload_url = reverse("atenciones:items_previstos")
+
+    def _expect(self, reservation, service, quantity=1):
+        return reservation.expected_services.create(service=service, quantity=quantity)
+
+    def _items_html(self, response):
+        html = response.content.decode()
+        if 'id="attention-items"' in html:
+            return html.split('id="attention-items"', 1)[1].split("</tbody>", 1)[0]
+        return html
+
+    def _preload(self, reservation="", attention=""):
+        params = {"reservation": reservation}
+        if attention:
+            params["atencion"] = attention
+        return self.client.get(self.preload_url, params)
+
+    def test_creating_from_the_reservation_ficha_preloads_expected_services(self):
+        self._expect(self.reservation, self.manicure, quantity=2)
+        self._expect(self.reservation, self.pedicure, quantity=1)
+        self.manicure.price_gs = 80000
+        self.manicure.save(update_fields=["price_gs", "updated_at"])
+        frozen = aware(2026, 3, 15, 10, 0)
+
+        with patch("django.utils.timezone.now", return_value=frozen):
+            response = self.client.get(self.create_from_reservation)
+        items = self._items_html(response)
+
+        self.assertContains(response, "GEL-001 — Manicura")
+        self.assertContains(response, "PED-001 — Pedicura")
+        self.assertIn('name="items-0-quantity"', items)
+        self.assertIn('value="2"', items)
+        self.assertIn('value="80000"', items)
+        self.assertIn('value="90000"', items)
+        self.assertNotIn('value="70000"', items)
+        self.assertIn('name="items-1-service"', items)
+        self.assertNotIn('name="items-2-service"', items)
+
+    def test_linking_the_reservation_on_nueva_atencion_preloads_the_same_rows(self):
+        self._expect(self.reservation, self.manicure, quantity=2)
+        self._expect(self.reservation, self.manicure, quantity=1)
+        opened = self.client.get(reverse("atenciones:nueva"))
+        linked = self._preload(str(self.reservation.pk))
+        items = self._items_html(linked)
+
+        self.assertContains(opened, self.preload_url)
+        self.assertContains(linked, "GEL-001 — Manicura")
+        self.assertEqual(items.count("GEL-001 — Manicura"), 2)
+        self.assertIn('value="2"', items)
+        self.assertIn('value="70000"', items)
+        self.assertIn('name="items-1-service"', items)
+        self.assertNotContains(linked, "<!DOCTYPE html>")
+
+    def test_a_reservation_without_expected_services_starts_the_attention_empty(self):
+        frozen = aware(2026, 3, 15, 10, 0)
+        with patch("django.utils.timezone.now", return_value=frozen):
+            from_ficha = self.client.get(self.create_from_reservation)
+        linked = self._preload(str(self.reservation.pk))
+
+        self.assertContains(from_ficha, 'id="id_items-0-service_search"')
+        self.assertNotContains(from_ficha, "GEL-001 — Manicura")
+        self.assertNotContains(from_ficha, 'name="items-1-service"')
+        self.assertContains(linked, 'id="id_items-0-service_search"')
+        self.assertNotContains(linked, "GEL-001 — Manicura")
+        self.assertNotContains(linked, 'name="items-1-service"')
+
+    def test_preloaded_services_can_be_changed_added_or_removed_before_saving(self):
+        self._expect(self.reservation, self.manicure, quantity=2)
+        frozen = aware(2026, 3, 15, 18, 0)
+        payload = {
+            "reservation": str(self.reservation.pk),
+            "client": str(self.client_record.pk),
+            "professional": str(self.professional.pk),
+            "performed_at": "2026-03-15T16:30",
+            "notes": "Ventana",
+            "additional_charge_gs": "0",
+            "additional_charge_description": "",
+            **management(3),
+            **item_data(0, self.pedicure, 90000, quantity=3),
+            **item_data(1, self.manicure, 70000, quantity=1),
+            "items-2-id": "",
+            "items-2-service": "",
+            "items-2-unit_price_gs": "",
+            "items-2-quantity": "1",
+            "items-2-DELETE": "on",
+        }
+
+        with patch("django.utils.timezone.now", return_value=frozen):
+            opened = self.client.get(self.create_from_reservation)
+            saved = self.client.post(self.create_from_reservation, payload)
+        attention = PerformedService.objects.get()
+        items = list(attention.items.order_by("pk"))
+
+        self.assertContains(opened, "GEL-001 — Manicura")
+        self.assertRedirects(
+            saved,
+            reverse("atenciones:detalle", kwargs={"pk": attention.pk}),
+        )
+        self.assertEqual(len(items), 2)
+        self.assertEqual(items[0].service, self.pedicure)
+        self.assertEqual(items[0].quantity, 3)
+        self.assertEqual(items[1].service, self.manicure)
+        self.assertEqual(items[1].quantity, 1)
+        self.assertEqual(attention.total_price_gs, 340000)
+
+    def test_linking_or_changing_the_reservation_replaces_the_loaded_services(self):
+        other = make_reservation(
+            self.client_record,
+            scheduled_at=aware(2026, 3, 15, 18, 0),
+        )
+        self._expect(self.reservation, self.manicure, quantity=2)
+        self._expect(other, self.pedicure, quantity=4)
+
+        first = self._preload(str(self.reservation.pk))
+        changed = self._preload(str(other.pk))
+
+        self.assertContains(first, "GEL-001 — Manicura")
+        self.assertNotContains(first, "PED-001 — Pedicura")
+        self.assertContains(changed, "PED-001 — Pedicura")
+        self.assertContains(changed, 'value="4"')
+        self.assertNotContains(changed, "GEL-001 — Manicura")
+
+    def test_unlinking_the_reservation_clears_the_attention_services(self):
+        self._expect(self.reservation, self.manicure, quantity=2)
+        linked = self._preload(str(self.reservation.pk))
+        cleared = self._preload("")
+
+        self.assertContains(linked, "GEL-001 — Manicura")
+        self.assertContains(cleared, 'id="id_items-0-service_search"')
+        self.assertNotContains(cleared, "GEL-001 — Manicura")
+        self.assertNotContains(cleared, 'name="items-1-service"')
+
+    def test_an_expected_service_deactivated_after_booking_still_preloads(self):
+        self._expect(self.reservation, self.manicure, quantity=2)
+        self.manicure.is_active = False
+        self.manicure.save(update_fields=["is_active", "updated_at"])
+        frozen = aware(2026, 3, 15, 10, 0)
+
+        with patch("django.utils.timezone.now", return_value=frozen):
+            from_ficha = self.client.get(self.create_from_reservation)
+        linked = self._preload(str(self.reservation.pk))
+
+        self.assertContains(from_ficha, "GEL-001 — Manicura")
+        self.assertContains(from_ficha, f'value="{self.manicure.pk}"')
+        self.assertContains(from_ficha, 'value="2"')
+        self.assertContains(linked, "GEL-001 — Manicura")
+        self.assertContains(linked, f'value="{self.manicure.pk}"')
+
+    def test_a_new_attention_cannot_be_saved_while_an_inactive_service_remains(self):
+        self._expect(self.reservation, self.manicure, quantity=1)
+        self.manicure.is_active = False
+        self.manicure.save(update_fields=["is_active", "updated_at"])
+        frozen = aware(2026, 3, 15, 18, 0)
+        payload = {
+            "reservation": str(self.reservation.pk),
+            "client": str(self.client_record.pk),
+            "professional": str(self.professional.pk),
+            "performed_at": "2026-03-15T16:30",
+            "notes": "",
+            "additional_charge_gs": "0",
+            "additional_charge_description": "",
+            **management(1),
+            **item_data(0, self.manicure, 70000),
+        }
+
+        with patch("django.utils.timezone.now", return_value=frozen):
+            rejected = self.client.post(self.create_from_reservation, payload)
+        self.assertEqual(rejected.status_code, 200)
+        self.assertContains(rejected, "Ese servicio no está activo.")
+        self.assertFalse(PerformedService.objects.exists())
+
+        payload.update(item_data(0, self.pedicure, 90000))
+        with patch("django.utils.timezone.now", return_value=frozen):
+            saved = self.client.post(self.create_from_reservation, payload)
+        attention = PerformedService.objects.get()
+        self.assertRedirects(
+            saved,
+            reverse("atenciones:detalle", kwargs={"pk": attention.pk}),
+        )
+        self.assertEqual(attention.items.get().service, self.pedicure)
+
+    def test_editing_an_attention_keeps_the_saved_services(self):
+        self._expect(self.reservation, self.pedicure, quantity=4)
+        attention = PerformedService.objects.create(
+            client=self.client_record,
+            reservation=self.reservation,
+            professional=self.professional,
+            performed_at=aware(2026, 3, 15, 16, 0),
+        )
+        PerformedServiceItem.objects.create(
+            performed_service=attention,
+            service=self.manicure,
+            unit_price_gs=70000,
+            quantity=1,
+        )
+        self.reservation.status = StatusChoices.ATTENDED
+        self.reservation.attended_at = attention.performed_at
+        self.reservation.save(update_fields=["status", "attended_at", "updated_at"])
+
+        response = self.client.get(
+            reverse("atenciones:editar", kwargs={"pk": attention.pk})
+        )
+
+        self.assertContains(response, "GEL-001 — Manicura")
+        self.assertNotContains(response, "PED-001 — Pedicura")
+        self.assertContains(response, 'value="70000"')
+        self.assertNotContains(response, 'value="4"')
+
+    def test_changing_the_reservation_while_editing_does_not_replace_saved_services(self):
+        other = make_reservation(
+            self.client_record,
+            scheduled_at=aware(2026, 3, 15, 18, 0),
+        )
+        self._expect(other, self.pedicure, quantity=4)
+        attention = PerformedService.objects.create(
+            client=self.client_record,
+            reservation=self.reservation,
+            professional=self.professional,
+            performed_at=aware(2026, 3, 15, 16, 0),
+        )
+        PerformedServiceItem.objects.create(
+            performed_service=attention,
+            service=self.manicure,
+            unit_price_gs=70000,
+            quantity=1,
+        )
+        self.reservation.status = StatusChoices.ATTENDED
+        self.reservation.attended_at = attention.performed_at
+        self.reservation.save(update_fields=["status", "attended_at", "updated_at"])
+
+        page = self.client.get(reverse("atenciones:editar", kwargs={"pk": attention.pk}))
+        skipped = self._preload(str(other.pk), attention=str(attention.pk))
+
+        self.assertContains(page, "GEL-001 — Manicura")
+        self.assertNotContains(page, self.preload_url)
+        self.assertEqual(skipped.status_code, 204)
+        self.assertEqual(skipped.content, b"")
+
+        items = list(attention.items.order_by("pk"))
+        saved = self.client.post(
+            reverse("atenciones:editar", kwargs={"pk": attention.pk}),
+            {
+                "reservation": str(other.pk),
+                "client": str(self.client_record.pk),
+                "professional": str(self.professional.pk),
+                "performed_at": "2026-03-15T16:30",
+                "notes": "",
+                "additional_charge_gs": "0",
+                "additional_charge_description": "",
+                "atencion": str(attention.pk),
+                **management(1, initial=1),
+                **item_data(0, self.manicure, 70000, item_id=items[0].pk),
+            },
+        )
+        attention.refresh_from_db()
+        self.assertRedirects(
+            saved,
+            reverse("atenciones:detalle", kwargs={"pk": attention.pk}),
+        )
+        self.assertEqual(attention.reservation, other)
+        self.assertEqual(attention.items.get().service, self.manicure)
+        self.assertEqual(attention.items.get().quantity, 1)
+
+    def test_a_failed_create_keeps_the_posted_services(self):
+        self._expect(self.reservation, self.manicure, quantity=2)
+        frozen = aware(2026, 3, 15, 18, 0)
+        payload = {
+            "reservation": str(self.reservation.pk),
+            "client": str(self.client_record.pk),
+            "professional": str(self.professional.pk),
+            "performed_at": "2026-03-15T16:30",
+            "notes": "Ventana",
+            "additional_charge_gs": "0",
+            "additional_charge_description": "",
+            **management(1),
+            **item_data(0, self.pedicure, 90000, quantity=0),
+        }
+
+        with patch("django.utils.timezone.now", return_value=frozen):
+            response = self.client.post(self.create_from_reservation, payload)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "PED-001 — Pedicura")
+        self.assertContains(response, "Ventana")
+        self.assertFalse(PerformedService.objects.exists())
+
+    def test_anonymous_user_goes_to_login(self):
+        self.client.logout()
+        pages = (
+            self.client.get(self.create_from_reservation),
+            self.client.get(reverse("atenciones:nueva")),
+            self._preload(str(self.reservation.pk)),
+        )
+        for response in pages:
+            self.assertEqual(response.status_code, 302)
+            self.assertIn("/admin/login/", response.url)

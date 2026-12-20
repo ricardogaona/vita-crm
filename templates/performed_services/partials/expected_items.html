@@ -1,0 +1,6 @@
+{% for item_form in formset %}
+  {% include "performed_services/partials/item_row.html" with form=item_form %}
+{% endfor %}
+<div id="attention-item-management" hx-swap-oob="innerHTML">
+  {{ formset.management_form }}
+</div>
